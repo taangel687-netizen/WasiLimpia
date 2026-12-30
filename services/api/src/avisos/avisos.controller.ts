@@ -6,10 +6,14 @@ import { Almacen } from '../datos/almacen';
 import { CargaJwt } from '../auth/seguridad';
 import { EtaService } from '../eta/eta.service';
 import { Aviso, Estimacion } from '../datos/tipos';
+import { ConfiguracionService } from '../configuracion/configuracion.service';
 
 @Controller()
 export class AvisosController {
-  constructor(private almacen: Almacen, private eta: EtaService) {}
+  constructor(
+    private almacen: Almacen, private eta: EtaService,
+    private configuracion: ConfiguracionService,
+  ) {}
 
   private contexto(turnoId: string, vecinoId: string) {
     const turno = this.almacen.turnos.find((t) => t.id === turnoId);
@@ -60,8 +64,14 @@ export class AvisosController {
   async evaluar(@Body() dto: EvaluarAvisoDto, @UsuarioActual() actual: CargaJwt) {
     const vecinoId = dto.vecinoId ?? actual.sub;
     const estimacion = await this.estimar({ turnoId: dto.turnoId, vecinoId }, actual);
-    const umbral = Number(process.env.AVISO_CERCANIA_MIN ?? 3);
-    if (estimacion.minutos > umbral) return { avisoCreado: false, estimacion };
+    // Umbrales configurables por el admin: avisa si el ETA ya bajó de los
+    // minutos configurados O el camión entró al radio configurado.
+    const config = this.configuracion.obtener();
+    const distanciaM = estimacion.distanciaKm * 1000;
+    if (estimacion.minutos > config.avisoCercaniaMinutos
+      && distanciaM > config.avisoCercaniaRadioM) {
+      return { avisoCreado: false, estimacion };
+    }
     const yaExiste = this.almacen.avisos.some(
       (a) => a.vecinoId === vecinoId && a.turnoId === dto.turnoId && a.tipo === 'cercania' && !a.leido,
     );
