@@ -18,7 +18,7 @@ import androidx.compose.ui.Modifier
 import pe.wasilimpia.ui.AzulMarino
 import pe.wasilimpia.ui.AzulSuperficie
 import pe.wasilimpia.ui.PantallaAvisoCercania
-import pe.wasilimpia.ui.PantallaConductor
+import pe.wasilimpia.ui.PantallaMisAsignaciones
 import pe.wasilimpia.ui.PantallaVecino
 import pe.wasilimpia.ui.TemaWasiLimpia
 import pe.wasilimpia.ui.TextoSuave
@@ -69,7 +69,9 @@ fun AppWasiLimpia() {
         androidx.compose.foundation.layout.Box(Modifier.padding(relleno)) {
             when (pestana) {
                 Pestana.SERVICIO -> PantallaVecino()
-                Pestana.CONDUCTOR -> PantallaConductor()
+                // Ingreso + «Mis asignaciones»; al iniciar turno enlaza con la
+                // pantalla de compartir ubicación (PantallaConductor).
+                Pestana.CONDUCTOR -> PantallaMisAsignaciones()
                 Pestana.AVISOS -> PantallaAvisoCercania()
             }
         }
