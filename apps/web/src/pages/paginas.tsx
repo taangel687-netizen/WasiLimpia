@@ -1,14 +1,20 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
-import { ApiError, api, distanciaTrazadoKm, fechaHora, formatoDistancia, mensajeError } from '../api/client';
+import {
+  ApiError, api, distanciaTrazadoKm, estaEnDemo, etiquetaFranja, fechaHora,
+  formatoDistancia, mensajeError,
+} from '../api/client';
 // Mapa real (MapLibre) en carga diferida: no pesa en el arranque.
 const Mapa = lazy(() => import('../components/Mapa').then((m) => ({ default: m.Mapa })));
 const MapaEditor = lazy(() => import('../components/MapaEditor').then((m) => ({ default: m.MapaEditor })));
 import type { ModoEditor } from '../components/MapaEditor';
-import { Barra, Cargando, Chip, ErrorCaja, Tarjeta, Titulo, Vacio } from '../components/ui';
+import { Barra, Cargando, Chip, ErrorCaja, InsigniaHuawei, Tarjeta, Titulo, Vacio } from '../components/ui';
 import type {
-  Asignacion, AuditoriaTurno, Camion, Conductor, EstadoIncidencia, Incidencia,
-  Miembro, Notificacion, PanelIa, ParadaRuta, Publicacion, PuntoRuta,
-  ResumenOperacion, Ruta, TurnoHistorial, Usuario, Vehiculo, Zona,
+  Alerta, Asignacion, AuditoriaTurno, Camion, Conductor,
+  ConfiguracionOrganizacion, ConfirmacionConductor, ConflictoAsignacion,
+  EstadoAlerta, EstadoIncidencia, FranjaConfiguracion, FrecuenciaAsignacion,
+  Incidencia, MiAsignacion, Miembro, Notificacion, PanelIa,
+  ParadaRuta, Publicacion, PuntoRuta, ResumenOperacion, Ruta, TipoAlerta,
+  TurnoHistorial, Usuario, Vehiculo, Zona,
 } from '../types';
 
 export type Avisar = (mensaje: string) => void;
@@ -43,6 +49,20 @@ const etiquetaEstado: Record<Camion['estado'], { texto: string; tono: 'menta' | 
   cerrado: { texto: 'Turno cerrado', tono: 'gris' },
 };
 
+/** Tipo de alerta en español y color por gravedad: rojo fuera de ruta y
+ *  sin señal; ámbar tiempo quieto y velocidad excesiva. */
+const etiquetaTipoAlerta: Record<TipoAlerta, { texto: string; tono: 'rojo' | 'ambar' }> = {
+  fuera_de_ruta: { texto: 'Fuera de ruta', tono: 'rojo' },
+  sin_senal: { texto: 'Sin señal', tono: 'rojo' },
+  tiempo_quieto: { texto: 'Tiempo quieto', tono: 'ambar' },
+  velocidad_excesiva: { texto: 'Velocidad excesiva', tono: 'ambar' },
+};
+const etiquetaEstadoAlerta: Record<EstadoAlerta, string> = {
+  activa: 'Activa', reconocida: 'Reconocida', resuelta: 'Resuelta',
+};
+const formatoMedida = (valor: number): string =>
+  (Number.isInteger(valor) ? String(valor) : valor.toFixed(1).replace('.', ','));
+
 export function Operacion({ usuario, avisar }: { usuario: Usuario; avisar: Avisar }) {
   const [resumen, setResumen] = useState<ResumenOperacion | null>(null);
   const [cargando, setCargando] = useState(true);
@@ -51,6 +71,7 @@ export function Operacion({ usuario, avisar }: { usuario: Usuario; avisar: Avisa
   const [estado, setEstado] = useState('Todos');
   const [sel, setSel] = useState('');
   const [actuando, setActuando] = useState(false);
+  const [actuandoAlerta, setActuandoAlerta] = useState('');
 
   const cargar = useCallback(async (silencioso = false) => {
     if (!silencioso) { setCargando(true); setError(''); }
@@ -70,6 +91,9 @@ export function Operacion({ usuario, avisar }: { usuario: Usuario; avisar: Avisa
   if (error && !resumen) return <><Titulo titulo="Operación en vivo" sub="Turnos activos, posición y llegada estimada por IA" /><ErrorCaja mensaje={error} reintentar={() => void cargar()} /></>;
 
   const camiones = resumen?.turnos ?? [];
+  const alertas = (resumen?.alertasActivas ?? []).filter((a) => a.estado !== 'resuelta');
+  const totalAlertas = resumen?.conteos.alertasActivas ?? alertas.length;
+  const reconocidas = alertas.filter((a) => a.estado === 'reconocida').length;
   const zonas = [...new Set(camiones.map((c) => c.zona))];
   const visibles = camiones.filter((c) => (zona === 'Todas' || c.zona === zona) && (estado === 'Todos' || c.estado === estado));
   const actual = camiones.find((c) => c.id === sel) ?? visibles[0];
@@ -87,6 +111,33 @@ export function Operacion({ usuario, avisar }: { usuario: Usuario; avisar: Avisa
     finally { setActuando(false); }
   };
 
+  const accionAlerta = async (alerta: Alerta, accion: 'reconocer' | 'resolver') => {
+    setActuandoAlerta(alerta.id);
+    try {
+      if (accion === 'reconocer') await api.reconocerAlerta(alerta.id);
+      else await api.resolverAlerta(alerta.id);
+      avisar(accion === 'reconocer'
+        ? `Alerta de ${alerta.vehiculoCodigo} reconocida: queda registrada que ya la viste.`
+        : `Alerta de ${alerta.vehiculoCodigo} resuelta.`);
+      if (estaEnDemo()) {
+        // Sin servidor el resumen demo no cambia: se refleja en local.
+        setResumen((prev) => (prev ? {
+          ...prev,
+          conteos: {
+            ...prev.conteos,
+            alertasActivas: Math.max(0, prev.conteos.alertasActivas - (accion === 'resolver' ? 1 : 0)),
+          },
+          alertasActivas: accion === 'resolver'
+            ? prev.alertasActivas.filter((a) => a.id !== alerta.id)
+            : prev.alertasActivas.map((a) => (a.id === alerta.id ? { ...a, estado: 'reconocida' as EstadoAlerta } : a)),
+        } : prev));
+      } else {
+        await cargar(true);
+      }
+    } catch (e) { avisar(mensajeError(e)); }
+    finally { setActuandoAlerta(''); }
+  };
+
   return (
     <>
       <Titulo titulo="Operación en vivo"
@@ -96,7 +147,66 @@ export function Operacion({ usuario, avisar }: { usuario: Usuario; avisar: Avisa
         <Tarjeta><span className="metrica-titulo">Turnos activos</span><strong className="metrica-valor">{resumen?.conteos.turnosActivos ?? 0}</strong><small>en este momento</small></Tarjeta>
         <Tarjeta><span className="metrica-titulo">Incidencias abiertas</span><strong className="metrica-valor">{resumen?.conteos.incidenciasAbiertas ?? 0}</strong><small>por atender</small></Tarjeta>
         <Tarjeta><span className="metrica-titulo">Avisos de hoy</span><strong className="metrica-valor">{resumen?.conteos.avisosHoy ?? 0}</strong><small>publicados a vecinos</small></Tarjeta>
+        <Tarjeta>
+          <span className="metrica-titulo">Alertas activas</span>
+          <strong className={`metrica-valor ${totalAlertas > 0 ? 'metrica-alerta' : ''}`}>{totalAlertas}</strong>
+          <small>{totalAlertas === 0
+            ? 'ningún camión fuera de ruta ni sin señal'
+            : reconocidas > 0 ? `${reconocidas} ya reconocida${reconocidas === 1 ? '' : 's'} · revisa el panel de abajo` : 'revisa el panel de abajo'}</small>
+        </Tarjeta>
       </div>
+      <Tarjeta className={alertas.length > 0 ? 'alertas-panel con-alertas' : 'alertas-panel'}>
+        <div className="fila-entre">
+          <h2>Alertas de operación{alertas.length > 0 ? ` (${alertas.length})` : ''}</h2>
+          {alertas.length > 0 && <Chip tono="rojo">Requieren atención</Chip>}
+        </div>
+        <p className="nota">Se generan solas con los umbrales de Configuración: camión fuera de ruta, sin señal, demasiado tiempo quieto o velocidad excesiva. Se refrescan cada 15 s con el resto de la operación.</p>
+        {alertas.length === 0 ? (
+          <Vacio titulo="Sin alertas activas"
+            detalle="Ningún camión está fuera de ruta, sin señal, quieto de más ni sobre la velocidad permitida." />
+        ) : (
+          <ul className="lista alertas-lista">
+            {alertas.map((a) => {
+              const tipo = etiquetaTipoAlerta[a.tipo];
+              return (
+                <li key={a.id} className={`alerta-operativa alerta-${tipo.tono}`}>
+                  <div className="alerta-operativa-datos">
+                    <span className="acciones">
+                      <Chip tono={tipo.tono}>{tipo.texto}</Chip>
+                      <Chip tono={a.estado === 'reconocida' ? 'gris' : tipo.tono}>{etiquetaEstadoAlerta[a.estado]}</Chip>
+                      <strong>{a.vehiculoCodigo}</strong>
+                      <span>{a.conductorNombre} · {a.zonaNombre}{a.rutaNombre ? ` · ruta ${a.rutaNombre}` : ''} · franja {a.franja}</span>
+                    </span>
+                    <span>
+                      {a.detalle}
+                      {a.valorMedido !== null && (
+                        <> Medido: <strong>{formatoMedida(a.valorMedido)}{a.unidad ? ` ${a.unidad}` : ''}</strong>
+                          {a.umbral !== null && <> · umbral configurado: {formatoMedida(a.umbral)}{a.unidad ? ` ${a.unidad}` : ''}</>}
+                        </>
+                      )}
+                    </span>
+                    <small>Desde {fechaHora(a.creadaEn)}</small>
+                  </div>
+                  {esGestion(usuario) && (
+                    <span className="acciones">
+                      {a.estado === 'activa' && (
+                        <button className="btn btn-suave" disabled={actuandoAlerta === a.id}
+                          onClick={() => void accionAlerta(a, 'reconocer')}>
+                          {actuandoAlerta === a.id ? 'Reconociendo…' : 'Reconocer'}
+                        </button>
+                      )}
+                      <button className="btn btn-primario" disabled={actuandoAlerta === a.id}
+                        onClick={() => void accionAlerta(a, 'resolver')}>
+                        {actuandoAlerta === a.id ? 'Resolviendo…' : 'Resolver'}
+                      </button>
+                    </span>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </Tarjeta>
       <div className="filtros">
         <label>Zona<select value={zona} onChange={(e) => setZona(e.target.value)}><option>Todas</option>{zonas.map((z) => <option key={z}>{z}</option>)}</select></label>
         <label>Estado<select value={estado} onChange={(e) => setEstado(e.target.value)}>
@@ -116,6 +226,9 @@ export function Operacion({ usuario, avisar }: { usuario: Usuario; avisar: Avisa
                 <dl className="datos">
                   <div><dt>Conductor</dt><dd>{actual.conductor}</dd></div>
                   <div><dt>Zona / franja</dt><dd>{actual.zona} · {actual.franja}</dd></div>
+                  {actual.confirmacionConductor && (
+                    <div><dt>Confirmación del conductor</dt><dd><ChipConfirmacion valor={actual.confirmacionConductor} /></dd></div>
+                  )}
                   <div><dt>Velocidad</dt><dd>{actual.velocidadKmh !== null ? `${actual.velocidadKmh} km/h` : '—'}</dd></div>
                   <div><dt>Fuente GPS</dt><dd>{actual.fuente === 'telefono' ? 'Teléfono del conductor' : 'Rastreador vehicular'} · {actual.ultimaSenal}</dd></div>
                   <div><dt>Posición</dt><dd>{actual.lat !== null && actual.lng !== null ? `${actual.lat.toFixed(5)}, ${actual.lng.toFixed(5)}` : 'sin posición aún'}</dd></div>
@@ -161,8 +274,109 @@ export function Operacion({ usuario, avisar }: { usuario: Usuario; avisar: Avisa
 }
 
 /* ---------------- Planificación: asignar ruta a conductor ---------------- */
+/** Respaldo si GET /configuracion falla: las franjas que el frontend
+ *  traía fijas, para que Planificación y Rutas sigan funcionando. */
 const FRANJAS = ['6:30–9:00', '7:00–9:30', '9:00–11:30', '10:00–12:30', '14:00–16:30', '16:00–18:30'];
+
+/** Franjas activas de Configuración; null si la carga falló (respaldo). */
+function useFranjasConfiguradas(): FranjaConfiguracion[] | null {
+  const [franjas, setFranjas] = useState<FranjaConfiguracion[] | null>(null);
+  useEffect(() => {
+    let vivo = true;
+    api.configuracion()
+      .then((c) => { if (vivo) setFranjas(c.franjas.filter((f) => f.activa)); })
+      .catch(() => { if (vivo) setFranjas(null); });
+    return () => { vivo = false; };
+  }, []);
+  return franjas;
+}
+
+/** Compara franjas sin importar el guion (– o -) ni el cero inicial. */
+const normalizarFranja = (s: string): string =>
+  s.replace(/[–—]/g, '-').replace(/\s/g, '').replace(/^0(?=\d:)/, '').replace(/-0(?=\d:)/, '-');
+
+/**
+ * Selector de franja: opciones de Configuración (valor = etiqueta,
+ * texto = nombre + etiqueta). Si la configuración no cargó, usa la
+ * lista fija de siempre. El valor actual siempre queda como opción,
+ * aunque ya no esté entre las activas, para no perderlo en silencio.
+ */
+function SelectorFranja({ valor, cambiar, franjas }: {
+  valor: string;
+  cambiar: (franja: string) => void;
+  franjas: FranjaConfiguracion[] | null;
+}) {
+  if (!franjas) {
+    const opciones = FRANJAS.includes(valor) ? FRANJAS : [valor, ...FRANJAS];
+    return (
+      <select value={valor} onChange={(e) => cambiar(e.target.value)}>
+        {opciones.map((f) => <option key={f} value={f}>{f}</option>)}
+      </select>
+    );
+  }
+  const valorEnActivas = franjas.some((f) => f.etiqueta === valor);
+  return (
+    <select value={valor} onChange={(e) => cambiar(e.target.value)}>
+      {!valorEnActivas && <option value={valor}>{valor} (actual)</option>}
+      {franjas.length === 0 && <option value={valor} disabled>Sin franjas activas en Configuración</option>}
+      {franjas.map((f) => (
+        <option key={f.id || f.etiqueta} value={f.etiqueta}>{f.nombre} · {f.etiqueta}</option>
+      ))}
+    </select>
+  );
+}
 const hoyIso = () => new Date().toLocaleDateString('en-CA'); // YYYY-MM-DD local
+
+const DIAS_SEMANA = [
+  { n: 1, corto: 'Lun', completo: 'Lunes' }, { n: 2, corto: 'Mar', completo: 'Martes' },
+  { n: 3, corto: 'Mié', completo: 'Miércoles' }, { n: 4, corto: 'Jue', completo: 'Jueves' },
+  { n: 5, corto: 'Vie', completo: 'Viernes' }, { n: 6, corto: 'Sáb', completo: 'Sábado' },
+  { n: 7, corto: 'Dom', completo: 'Domingo' },
+];
+const nombresDias = (dias?: number[]): string =>
+  DIAS_SEMANA.filter((d) => dias?.includes(d.n)).map((d) => d.corto).join(', ');
+
+/** Chips Lun–Dom para elegir días (servicio y frecuencia semanal). */
+function ChipsDias({ dias, cambiar }: { dias: number[]; cambiar: (dias: number[]) => void }) {
+  return (
+    <span className="dias-semana" role="group" aria-label="Días de la semana">
+      {DIAS_SEMANA.map((d) => {
+        const activo = dias.includes(d.n);
+        return (
+          <button key={d.n} type="button" aria-pressed={activo} title={d.completo}
+            className={`dia-chip ${activo ? 'activo' : ''}`}
+            onClick={() => cambiar(activo ? dias.filter((x) => x !== d.n) : [...dias, d.n].sort((a, b) => a - b))}>
+            {d.corto}
+          </button>
+        );
+      })}
+    </span>
+  );
+}
+
+const etiquetaFrecuencia = (a: Asignacion): string => {
+  switch (a.frecuencia) {
+    case 'diaria': return 'Diaria';
+    case 'laborables': return 'Días laborables (lun a vie)';
+    case 'semanal': return `Semanal${a.diasSemana?.length ? `: ${nombresDias(a.diasSemana)}` : ''}`;
+    case 'una_vez': return 'Una vez';
+    default: return '';
+  }
+};
+
+/** Estado de confirmación del conductor, visible para administración. */
+function ChipConfirmacion({ valor }: { valor: ConfirmacionConductor }) {
+  if (valor === 'confirmada') return <Chip>Conductor confirmó</Chip>;
+  if (valor === 'rechazada') return <Chip tono="rojo">Conductor rechazó</Chip>;
+  return <Chip tono="ambar">Confirmación pendiente</Chip>;
+}
+
+/** «2026-12-31» → «jueves 31 dic» sin corrimiento de zona horaria. */
+function fechaLegible(iso: string): string {
+  const [y, m, d] = iso.split('-').map(Number);
+  if (!y || !m || !d) return iso;
+  return new Date(y, m - 1, d).toLocaleDateString('es-PE', { weekday: 'long', day: 'numeric', month: 'short' });
+}
 
 interface DatosPlanificacion { asignaciones: Asignacion[]; rutas: Ruta[]; vehiculos: Vehiculo[]; conductores: Conductor[] }
 
@@ -178,10 +392,28 @@ export function Planificacion({ avisar, irRutas }: { avisar: Avisar; irRutas?: (
   const [conductorId, setConductorId] = useState('');
   const [vehiculoId, setVehiculoId] = useState('');
   const [fecha, setFecha] = useState(hoyIso());
+  const [fechaFin, setFechaFin] = useState('');
+  const [frecuencia, setFrecuencia] = useState<FrecuenciaAsignacion>('una_vez');
+  const [diasSemana, setDiasSemana] = useState<number[]>([1, 2, 3, 4, 5]);
   const [franja, setFranja] = useState('9:00–11:30');
   const [errorForm, setErrorForm] = useState('');
+  const [resultado, setResultado] = useState<{ texto: string; conflictos: ConflictoAsignacion[] } | null>(null);
   const [guardando, setGuardando] = useState(false);
   const [publicando, setPublicando] = useState('');
+  const franjasConfiguradas = useFranjasConfiguradas();
+  const franjaTocada = useRef(false);
+
+  // Al llegar las franjas de Configuración, la preselección pasa a su
+  // etiqueta (mismo horario con guion corto) o a la primera activa,
+  // salvo que la persona ya haya elegido una a mano.
+  useEffect(() => {
+    if (!franjasConfiguradas?.length || franjaTocada.current) return;
+    const coincidencia = franjasConfiguradas.find(
+      (f) => normalizarFranja(f.etiqueta) === normalizarFranja(franja));
+    if (coincidencia) { if (coincidencia.etiqueta !== franja) setFranja(coincidencia.etiqueta); }
+    else setFranja(franjasConfiguradas[0].etiqueta);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [franjasConfiguradas]);
 
   const datos = carga.datos;
   const rutasPublicadas = (datos?.rutas ?? []).filter((r) => r.estado.toLowerCase().includes('public'));
@@ -197,16 +429,36 @@ export function Planificacion({ avisar, irRutas }: { avisar: Avisar; irRutas?: (
   }, [datos]);
 
   const crear = async () => {
-    setErrorForm('');
+    setErrorForm(''); setResultado(null);
     if (!rutaId || !conductorId || !vehiculoId || !fecha || !franja) {
       setErrorForm('Completa ruta, conductor, vehículo, fecha y franja para crear la asignación.');
       return;
     }
+    if (frecuencia === 'semanal' && diasSemana.length === 0) {
+      setErrorForm('Elige al menos un día de la semana para la frecuencia semanal.');
+      return;
+    }
+    if (frecuencia !== 'una_vez' && fechaFin && fechaFin < fecha) {
+      setErrorForm('La fecha de fin no puede ser anterior a la fecha de inicio.');
+      return;
+    }
     setGuardando(true);
     try {
-      const nueva = await api.crearAsignacion({ fecha, franja, rutaId, vehiculoId, conductorId });
-      setLista([nueva, ...asignaciones]);
-      avisar(`Asignación creada: ${nueva.rutaNombre} → ${nueva.conductorNombre} (${nueva.vehiculoCodigo}). Publícala para que salga en Operación.`);
+      const { asignaciones: creadas, conflictos } = await api.crearAsignacion({
+        fecha, franja, rutaId, vehiculoId, conductorId, frecuencia,
+        diasSemana: frecuencia === 'semanal' ? diasSemana : undefined,
+        fechaInicio: fecha,
+        fechaFin: frecuencia !== 'una_vez' && fechaFin ? fechaFin : undefined,
+      });
+      setLista([...creadas, ...asignaciones]);
+      const primera = creadas[0];
+      const texto = creadas.length === 1
+        ? `Asignación creada: ${primera.rutaNombre} → ${primera.conductorNombre} (${primera.vehiculoCodigo}), ${fechaLegible(primera.fecha)} · ${primera.franja}. Publícala para que salga en Operación; el conductor la verá en «Mis asignaciones» para confirmarla.`
+        : `Asignación periódica creada: ${creadas.length} fechas de ${primera.rutaNombre} → ${primera.conductorNombre} (${primera.vehiculoCodigo}), desde ${fechaLegible(creadas[0].fecha)} hasta ${fechaLegible(creadas[creadas.length - 1].fecha)} · ${primera.franja}. Publícalas para que salgan en Operación.`;
+      setResultado({ texto, conflictos });
+      avisar(conflictos.length
+        ? `Asignación guardada con ${conflictos.length} conflicto${conflictos.length === 1 ? '' : 's'} por fecha: revisa el detalle en Planificación.`
+        : texto);
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) {
         setErrorForm(`Conflicto: ese conductor o vehículo ya está asignado en esa franja (${fecha} · ${franja}). Elige otro conductor, otro vehículo u otra franja. Detalle del servidor: ${e.message}`);
@@ -272,18 +524,56 @@ export function Planificacion({ avisar, irRutas }: { avisar: Avisar; irRutas?: (
                   {datos.vehiculos.map((v) => <option key={v.id} value={v.id}>{v.unidad} · {v.placa}</option>)}
                 </select>
               </label>
-              <label>Fecha
-                <input type="date" value={fecha} onChange={(e) => setFecha(e.target.value)} />
-              </label>
-              <label>Franja horaria
-                <select value={franja} onChange={(e) => setFranja(e.target.value)}>
-                  {FRANJAS.map((f) => <option key={f} value={f}>{f}</option>)}
+              <label>Frecuencia
+                <select value={frecuencia} onChange={(e) => setFrecuencia(e.target.value as FrecuenciaAsignacion)}>
+                  <option value="una_vez">Una vez</option>
+                  <option value="diaria">Diaria (todos los días)</option>
+                  <option value="laborables">Días laborables (lun a vie)</option>
+                  <option value="semanal">Semanal (días elegidos)</option>
                 </select>
               </label>
+              {frecuencia === 'semanal' && (
+                <label>Días de la semana
+                  <ChipsDias dias={diasSemana} cambiar={setDiasSemana} />
+                </label>
+              )}
+              <label>{frecuencia === 'una_vez' ? 'Fecha' : 'Fecha de inicio'}
+                <input type="date" value={fecha} onChange={(e) => setFecha(e.target.value)} />
+              </label>
+              {frecuencia !== 'una_vez' && (
+                <label>Fecha de fin (opcional)
+                  <input type="date" value={fechaFin} min={fecha} onChange={(e) => setFechaFin(e.target.value)} />
+                </label>
+              )}
+              <label>Franja horaria
+                <SelectorFranja valor={franja} franjas={franjasConfiguradas}
+                  cambiar={(f) => { franjaTocada.current = true; setFranja(f); }} />
+              </label>
             </div>
+            {frecuencia !== 'una_vez' && (
+              <p className="nota">Se crea una asignación por cada fecha que toque
+                {frecuencia === 'diaria' ? ' (todos los días)' : frecuencia === 'laborables' ? ' de lunes a viernes' : ` los días ${nombresDias(diasSemana) || 'elegidos'}`}
+                {fechaFin ? `, hasta el ${fechaLegible(fechaFin)}` : ', sin fecha de fin'}.
+                Si alguna fecha choca con otra asignación del conductor o del vehículo, el servidor lo reporta por fecha y aquí verás el detalle.</p>
+            )}
+            {resultado && (
+              <div className={resultado.conflictos.length ? 'alerta' : 'exito-caja'} role="status">
+                <span>{resultado.texto}</span>
+                {resultado.conflictos.length > 0 && (
+                  <span>
+                    <strong>Conflictos por fecha ({resultado.conflictos.length}):</strong>
+                    <ul className="conflictos-lista">
+                      {resultado.conflictos.map((c, i) => (
+                        <li key={`${c.fecha}-${i}`}>{fechaLegible(c.fecha)}: {c.detalle}</li>
+                      ))}
+                    </ul>
+                  </span>
+                )}
+              </div>
+            )}
             {errorForm && <p className="alerta" role="alert">{errorForm}</p>}
             <button className="btn btn-primario btn-grande" onClick={() => void crear()} disabled={guardando}>
-              {guardando ? 'Creando asignación…' : 'Crear asignación'}
+              {guardando ? 'Creando asignación…' : frecuencia === 'una_vez' ? 'Crear asignación' : 'Crear asignación periódica'}
             </button>
           </Tarjeta>
 
@@ -302,13 +592,18 @@ export function Planificacion({ avisar, irRutas }: { avisar: Avisar; irRutas?: (
                     <li key={a.id} className="fila-entre borde">
                       <span>
                         <strong>{a.rutaNombre}</strong>{a.zonaNombre ? ` · ${a.zonaNombre}` : ''} → <strong>{a.conductorNombre}</strong> · {a.vehiculoCodigo}
-                        <br /><small>{a.fecha === hoyIso() ? 'Hoy' : a.fecha} · {a.franja} · estado: {a.estado}</small>
+                        <br /><small>{a.fecha === hoyIso() ? 'Hoy' : fechaLegible(a.fecha)} · {a.franja} · estado: {a.estado}
+                          {etiquetaFrecuencia(a) ? ` · ${etiquetaFrecuencia(a)}` : ''}
+                          {a.fechaFin ? ` · hasta ${fechaLegible(a.fechaFin)}` : ''}</small>
                       </span>
-                      {publicada
-                        ? <Chip>Publicada · en Operación</Chip>
-                        : <button className="btn btn-primario" disabled={publicando === a.id} onClick={() => void publicar(a)}>
-                            {publicando === a.id ? 'Publicando…' : 'Publicar'}
-                          </button>}
+                      <span className="acciones">
+                        {a.confirmacionConductor && <ChipConfirmacion valor={a.confirmacionConductor} />}
+                        {publicada
+                          ? <Chip>Publicada · en Operación</Chip>
+                          : <button className="btn btn-primario" disabled={publicando === a.id} onClick={() => void publicar(a)}>
+                              {publicando === a.id ? 'Publicando…' : 'Publicar'}
+                            </button>}
+                      </span>
                     </li>
                   );
                 })}
@@ -362,7 +657,17 @@ function EditorRuta({ zonas, cargada, onGuardada, avisar, irPlanificacion }: {
   const [guardando, setGuardando] = useState(false);
 
   const distanciaKm = distanciaTrazadoKm(puntos);
-  const franjasOpciones = FRANJAS.includes(franja) ? FRANJAS : [franja, ...FRANJAS];
+  const franjasConfiguradas = useFranjasConfiguradas();
+
+  // La franja que trae la ruta o su zona puede venir con guion largo
+  // («9:00–11:30»): si calza con una activa de Configuración, se pasa
+  // a su etiqueta («9:00-11:30»). Si no calza, queda como opción actual.
+  useEffect(() => {
+    if (!franjasConfiguradas?.length) return;
+    const coincidencia = franjasConfiguradas.find(
+      (f) => normalizarFranja(f.etiqueta) === normalizarFranja(franja));
+    if (coincidencia && coincidencia.etiqueta !== franja) setFranja(coincidencia.etiqueta);
+  }, [franjasConfiguradas, franja]);
 
   const clicEnMapa = (punto: PuntoRuta, conShift: boolean) => {
     setError(''); setExito('');
@@ -473,9 +778,7 @@ function EditorRuta({ zonas, cargada, onGuardada, avisar, irPlanificacion }: {
           </select>
         </label>
         <label>Franja horaria
-          <select value={franja} onChange={(e) => setFranja(e.target.value)}>
-            {franjasOpciones.map((f) => <option key={f} value={f}>{f}</option>)}
-          </select>
+          <SelectorFranja valor={franja} franjas={franjasConfiguradas} cambiar={setFranja} />
         </label>
       </div>
 
@@ -1257,7 +1560,7 @@ export function Auditoria({ turnoInicial, avisar }: { turnoInicial: string; avis
   const camionAuditoria: Camion[] = auditoria && ultimoPunto && turnoActual ? [{
     id: auditoria.turnoId, unidad: turnoActual.unidad, placa: '', conductor: turnoActual.conductor,
     ruta: turnoActual.ruta, zona: turnoActual.zona, estado: 'cerrado', estadoTurno: turnoActual.estado,
-    velocidadKmh: 0, etaMin: null, fuente: 'telefono', franja: '—', ultimaSenal: turnoActual.fecha,
+    velocidadKmh: 0, etaMin: null, fuente: 'telefono', franja: turnoActual.franja ?? '—', ultimaSenal: turnoActual.fecha,
     lat: ultimoPunto[1], lng: ultimoPunto[0], rumbo: null, trazo: [], trazoLatLng: auditoria.trazoLatLng,
   }] : [];
 
@@ -1313,7 +1616,7 @@ export function Auditoria({ turnoInicial, avisar }: { turnoInicial: string; avis
           <div className="tabla-envoltura">
             <table className="tabla">
               <thead><tr>
-                <th>Fecha</th><th>Vehículo</th><th>Conductor</th><th>Ruta</th><th>Zona</th><th>Estado</th>
+                <th>Fecha</th><th>Vehículo</th><th>Conductor</th><th>Ruta</th><th>Zona</th><th>Franja</th><th>Estado</th>
                 <th>Duración</th><th>Distancia</th><th>Paradas</th><th>Tiempo quieto</th><th />
               </tr></thead>
               <tbody>
@@ -1324,6 +1627,7 @@ export function Auditoria({ turnoInicial, avisar }: { turnoInicial: string; avis
                     <td>{t.conductor}</td>
                     <td>{t.ruta}</td>
                     <td>{t.zona}</td>
+                    <td>{t.franja ?? '—'}</td>
                     <td><Chip tono="gris">{t.estado}</Chip></td>
                     <td>{t.duracion}</td>
                     <td>{t.distanciaKm !== null ? `${t.distanciaKm} km` : '—'}</td>
@@ -1371,13 +1675,18 @@ export function Auditoria({ turnoInicial, avisar }: { turnoInicial: string; avis
                 {auditoria.trazadoRuta.length > 1
                   ? ' Línea verde continua: recorrido planificado de la ruta con sus paradas numeradas; línea punteada: trayecto GPS real.'
                   : ' Esta ruta no trae trazado ni paradas con coordenadas para dibujar el recorrido planificado.'}</p>
-              {auditoria.resumen.length === 0
+              {auditoria.resumen.length === 0 && !turnoActual
                 ? <p className="nota">El backend no devolvió resumen para este turno.</p>
                 : (
                   <dl className="datos">
-                    {auditoria.resumen.map((r) => (
-                      <div key={r.etiqueta}><dt>{r.etiqueta}</dt><dd>{r.valor}</dd></div>
-                    ))}
+                    {turnoActual && (
+                      <div><dt>Zona / franja</dt><dd>{turnoActual.zona} · {turnoActual.franja ?? '—'}</dd></div>
+                    )}
+                    {auditoria.resumen
+                      .filter((r) => r.etiqueta.toLowerCase() !== 'franja')
+                      .map((r) => (
+                        <div key={r.etiqueta}><dt>{r.etiqueta}</dt><dd>{r.valor}</dd></div>
+                      ))}
                   </dl>
                 )}
               <h3>Paradas detectadas</h3>
@@ -1428,7 +1737,7 @@ export function PanelIA() {
   const d = carga.datos;
   return (
     <>
-      <Titulo titulo="Panel de IA" sub="Estimación de llegada con MindSpore · tecnología Huawei · métricas reales del backend" />
+      <Titulo titulo="Panel de IA" sub="Modelo de llegada estimada con MindSpore, tecnología Huawei · métricas reales del backend" accion={<InsigniaHuawei />} />
       {carga.cargando && !d ? <Cargando /> : carga.error && !d ? (
         <ErrorCaja mensaje={carga.error} reintentar={carga.recargar} />
       ) : d && (
@@ -1437,7 +1746,7 @@ export function PanelIA() {
             <Tarjeta><span className="metrica-titulo">Error promedio</span><strong className="metrica-valor">{d.errorPromedioMin !== null ? `± ${d.errorPromedioMin} min` : '—'}</strong><small>del modelo ETA</small></Tarjeta>
             <Tarjeta><span className="metrica-titulo">Estimaciones hoy</span><strong className="metrica-valor">{d.estimacionesHoy ?? '—'}</strong><small>calculadas por el backend</small></Tarjeta>
             <Tarjeta><span className="metrica-titulo">Precisión Zona Mercado</span><strong className="metrica-valor">{d.precisionZonaMercado !== null ? `${d.precisionZonaMercado} %` : '—'}</strong><small>llegada dentro de ±5 min</small></Tarjeta>
-            <Tarjeta><span className="metrica-titulo">Motor</span><strong className="metrica-valor">{d.motor}</strong><small>estimación de llegada</small></Tarjeta>
+            <Tarjeta><span className="metrica-titulo">Motor</span><strong className="metrica-valor">{d.motor}</strong><InsigniaHuawei compacta /><small>modelo de llegada estimada</small></Tarjeta>
           </div>
           <div className="rejilla-2">
             <Tarjeta>
@@ -1554,6 +1863,16 @@ export function Ciudadania({ usuario, avisar }: { usuario: Usuario; avisar: Avis
 }
 
 /* ---------------- Notificaciones ---------------- */
+/** Etiqueta legible del tipo: «alerta» se muestra como Alerta (rojo);
+ *  los demás tipos conocidos y cualquier otro se conservan. */
+function etiquetaTipoNotificacion(tipo: string): { texto: string; tono: 'rojo' | 'ambar' | 'menta' } {
+  const t = tipo.toLowerCase();
+  if (t.includes('alerta')) return { texto: 'Alerta', tono: 'rojo' };
+  if (t.includes('aviso')) return { texto: 'Aviso', tono: 'ambar' };
+  if (t === 'info' || t.includes('informacion') || t.includes('información')) return { texto: 'Información', tono: 'menta' };
+  return { texto: tipo ? tipo.charAt(0).toUpperCase() + tipo.slice(1) : 'Notificación', tono: 'menta' };
+}
+
 export function Notificaciones({ avisar }: { avisar: Avisar }) {
   const carga = useCarga<Notificacion[]>(() => api.notificaciones());
   const [lista, setLista] = useState<Notificacion[] | null>(null);
@@ -1594,7 +1913,7 @@ export function Notificaciones({ avisar }: { avisar: Avisar }) {
                   <li key={n.id} className="fila-entre borde">
                     <span><strong>{n.titulo}</strong><br /><small>{n.mensaje} · {n.creadaEn}</small></span>
                     <span className="acciones">
-                      <Chip tono={n.tipo.toLowerCase().includes('alerta') ? 'rojo' : n.tipo.toLowerCase().includes('aviso') ? 'ambar' : 'menta'}>{n.tipo}</Chip>
+                      <Chip tono={etiquetaTipoNotificacion(n.tipo).tono}>{etiquetaTipoNotificacion(n.tipo).texto}</Chip>
                       {!n.leida && <button className="btn btn-suave" onClick={() => void marcar(n.id)}>Leer</button>}
                     </span>
                   </li>
@@ -1604,6 +1923,424 @@ export function Notificaciones({ avisar }: { avisar: Avisar }) {
           </Tarjeta>
         </>
       )}
+    </>
+  );
+}
+
+/* ---------------- Mis asignaciones (vista del conductor) ---------------- */
+export function MisAsignaciones({ usuario, avisar }: { usuario: Usuario; avisar: Avisar }) {
+  const [lista, setLista] = useState<MiAsignacion[] | null>(null);
+  const [notificaciones, setNotificaciones] = useState<Notificacion[]>([]);
+  const [cargando, setCargando] = useState(true);
+  const [error, setError] = useState('');
+  const [actuando, setActuando] = useState('');
+
+  const cargar = useCallback(async (silencioso = false) => {
+    if (!silencioso) { setCargando(true); setError(''); }
+    try {
+      const [asignaciones, notifs] = await Promise.all([
+        api.misAsignaciones(),
+        api.notificaciones().catch(() => [] as Notificacion[]),
+      ]);
+      setLista([...asignaciones].sort((a, b) => `${a.fecha} ${a.franja}`.localeCompare(`${b.fecha} ${b.franja}`)));
+      setNotificaciones(notifs);
+    } catch (e) { if (!silencioso) setError(mensajeError(e)); }
+    finally { if (!silencioso) setCargando(false); }
+  }, []);
+
+  useEffect(() => { void cargar(); }, [cargar]);
+  // Refresco periódico: asignaciones nuevas y recordatorios llegan solos.
+  useEffect(() => {
+    const id = window.setInterval(() => { void cargar(true); }, 30000);
+    return () => window.clearInterval(id);
+  }, [cargar]);
+
+  const accion = async (a: MiAsignacion, tipo: 'confirmar' | 'rechazar' | 'iniciar') => {
+    setActuando(`${a.asignacionId}-${tipo}`);
+    try {
+      if (tipo === 'confirmar') await api.confirmarMiAsignacion(a.asignacionId);
+      else if (tipo === 'rechazar') await api.rechazarMiAsignacion(a.asignacionId);
+      else if (a.turnoId) await api.iniciarMiTurno(a.turnoId);
+      avisar(tipo === 'confirmar'
+        ? `Confirmaste tu asignación: ${a.rutaNombre}, ${fechaLegible(a.fecha)} · ${a.franja}. La organización ya lo ve.`
+        : tipo === 'rechazar'
+          ? `Rechazaste la asignación ${a.rutaNombre} del ${fechaLegible(a.fecha)}. La organización lo verá para reasignarla.`
+          : `Turno iniciado: ${a.rutaNombre} · ${a.vehiculoCodigo}. Comparte tu ubicación desde la app para que el vecino vea tu llegada.`);
+      if (estaEnDemo()) {
+        setLista((prev) => (prev ?? []).map((x) => (x.asignacionId !== a.asignacionId ? x : {
+          ...x,
+          confirmacionConductor: tipo === 'confirmar' ? 'confirmada' as ConfirmacionConductor
+            : tipo === 'rechazar' ? 'rechazada' as ConfirmacionConductor : x.confirmacionConductor,
+          estadoTurno: tipo === 'iniciar' ? 'en_curso' : x.estadoTurno,
+        })));
+      } else {
+        await cargar(true);
+      }
+    } catch (e) { avisar(mensajeError(e)); }
+    finally { setActuando(''); }
+  };
+
+  const hoy = hoyIso();
+  const deHoy = (lista ?? []).filter((a) => a.fecha <= hoy);
+  const proximas = (lista ?? []).filter((a) => a.fecha > hoy);
+  const pendientes = (lista ?? []).filter((a) => a.confirmacionConductor === 'pendiente').length;
+
+  const tarjeta = (a: MiAsignacion) => {
+    const enCurso = a.estadoTurno.toLowerCase().includes('curso');
+    const cerrado = /cerr|final|complet/.test(a.estadoTurno.toLowerCase());
+    const puedeIniciar = !!a.turnoId && !enCurso && !cerrado
+      && a.confirmacionConductor !== 'rechazada' && a.fecha <= hoy;
+    return (
+      <li key={`${a.asignacionId}-${a.fecha}`} className="tarjeta asignacion-conductor">
+        <div className="fila-entre">
+          <h3>{a.rutaNombre} · {a.zonaNombre}</h3>
+          <ChipConfirmacion valor={a.confirmacionConductor} />
+        </div>
+        <dl className="datos">
+          <div><dt>Fecha</dt><dd>{a.fecha === hoy ? 'Hoy' : fechaLegible(a.fecha)}</dd></div>
+          <div><dt>Franja horaria</dt><dd>{a.franja}</dd></div>
+          <div><dt>Vehículo</dt><dd>{a.vehiculoCodigo}</dd></div>
+          <div><dt>Turno</dt><dd>{enCurso ? 'En curso' : cerrado ? 'Cerrado' : a.turnoId ? 'Programado' : 'Aún sin turno'}</dd></div>
+        </dl>
+        {a.paradas.length > 0 && (
+          <>
+            <h3>Paradas de tu ruta</h3>
+            <ol className="paradas">
+              {[...a.paradas].sort((x, y) => x.orden - y.orden).map((p) => <li key={p.orden}>{p.nombre}</li>)}
+            </ol>
+          </>
+        )}
+        {a.confirmacionConductor === 'pendiente' && (
+          <p className="nota">La organización espera tu confirmación para esta asignación.</p>
+        )}
+        {!a.turnoId && a.confirmacionConductor !== 'rechazada' && (
+          <p className="nota">Tu turno se habilita cuando la organización publique la asignación; aquí aparecerá el botón para iniciarlo.</p>
+        )}
+        <div className="acciones">
+          {a.confirmacionConductor === 'pendiente' && (
+            <>
+              <button className="btn btn-primario" disabled={actuando !== ''}
+                onClick={() => void accion(a, 'confirmar')}>
+                {actuando === `${a.asignacionId}-confirmar` ? 'Confirmando…' : 'Confirmar'}
+              </button>
+              <button className="btn btn-suave" disabled={actuando !== ''}
+                onClick={() => void accion(a, 'rechazar')}>
+                {actuando === `${a.asignacionId}-rechazar` ? 'Rechazando…' : 'Rechazar'}
+              </button>
+            </>
+          )}
+          {puedeIniciar && (
+            <button className="btn btn-primario btn-grande" disabled={actuando !== ''}
+              onClick={() => void accion(a, 'iniciar')}>
+              {actuando === `${a.asignacionId}-iniciar` ? 'Iniciando turno…' : 'Iniciar turno'}
+            </button>
+          )}
+          {enCurso && <Chip>Turno en curso · comparte tu ubicación</Chip>}
+        </div>
+      </li>
+    );
+  };
+
+  return (
+    <>
+      <Titulo titulo="Mis asignaciones"
+        sub={`Hola, ${usuario.nombre}: tus rutas de hoy y próximos días · se refresca cada 30 s`}
+        accion={<button className="btn btn-suave" onClick={() => void cargar()}>Actualizar</button>} />
+      {pendientes > 0 && (
+        <p className="alerta" role="alert">
+          Tienes {pendientes} asignación{pendientes === 1 ? '' : 'es'} esperando tu confirmación.
+          Confírmala{pendientes === 1 ? '' : 's'} o recházala{pendientes === 1 ? '' : 's'} para que la organización pueda organizar el servicio.
+        </p>
+      )}
+      {cargando && !lista ? <Cargando texto="Cargando tus asignaciones…" /> : error && !lista ? (
+        <ErrorCaja mensaje={error} reintentar={() => void cargar()} />
+      ) : (
+        <div className="rejilla-mapa">
+          <div className="columna">
+            <Tarjeta>
+              <h2>Hoy</h2>
+              {deHoy.length === 0
+                ? <Vacio titulo="Sin asignaciones para hoy" detalle="Cuando la organización te asigne una ruta, aparecerá aquí y te llegará una notificación." />
+                : <ul className="lista asignaciones-conductor">{deHoy.map(tarjeta)}</ul>}
+            </Tarjeta>
+            <Tarjeta>
+              <h2>Próximos días</h2>
+              {proximas.length === 0
+                ? <Vacio titulo="Nada programado todavía" detalle="Tus próximas asignaciones se listarán aquí con su fecha y franja." />
+                : <ul className="lista asignaciones-conductor">{proximas.map(tarjeta)}</ul>}
+            </Tarjeta>
+          </div>
+          <Tarjeta>
+            <h2>Tus notificaciones</h2>
+            <p className="nota">Nueva asignación y recordatorio antes de tu franja, según lo configurado por la organización.</p>
+            {notificaciones.length === 0
+              ? <Vacio titulo="Sin notificaciones" detalle="Aquí verás tus asignaciones nuevas y recordatorios." />
+              : (
+                <ul className="lista">
+                  {notificaciones.slice(0, 6).map((n) => (
+                    <li key={n.id} className="borde bloque">
+                      <span className="acciones">
+                        <strong>{n.titulo}</strong>
+                        <Chip tono={etiquetaTipoNotificacion(n.tipo).tono}>{etiquetaTipoNotificacion(n.tipo).texto}</Chip>
+                        {!n.leida && <Chip tono="ambar">Nueva</Chip>}
+                      </span>
+                      <br /><small>{n.mensaje} · {n.creadaEn}</small>
+                    </li>
+                  ))}
+                </ul>
+              )}
+          </Tarjeta>
+        </div>
+      )}
+    </>
+  );
+}
+
+/* ---------------- Configuración de la organización (solo admin) ---------------- */
+const ZONAS_HORARIAS = [
+  { valor: 'America/Lima', texto: 'America/Lima · Perú' },
+  { valor: 'America/Bogota', texto: 'America/Bogota · Colombia' },
+  { valor: 'America/Guayaquil', texto: 'America/Guayaquil · Ecuador' },
+  { valor: 'America/La_Paz', texto: 'America/La_Paz · Bolivia' },
+  { valor: 'America/Santiago', texto: 'America/Santiago · Chile' },
+  { valor: 'America/Argentina/Buenos_Aires', texto: 'America/Argentina/Buenos_Aires · Argentina' },
+  { valor: 'America/Montevideo', texto: 'America/Montevideo · Uruguay' },
+  { valor: 'America/Asuncion', texto: 'America/Asuncion · Paraguay' },
+  { valor: 'America/Caracas', texto: 'America/Caracas · Venezuela' },
+  { valor: 'America/Mexico_City', texto: 'America/Mexico_City · México' },
+  { valor: 'America/Guatemala', texto: 'America/Guatemala · Guatemala' },
+  { valor: 'America/Panama', texto: 'America/Panama · Panamá' },
+  { valor: 'America/Havana', texto: 'America/Havana · Cuba' },
+  { valor: 'America/Santo_Domingo', texto: 'America/Santo_Domingo · Rep. Dominicana' },
+  { valor: 'UTC', texto: 'UTC · hora universal' },
+];
+
+type ClaveUmbral = 'avisoCercaniaMinutos' | 'avisoCercaniaRadioM' | 'recordatorioConductorMin'
+  | 'tiempoQuietoAlertaMin' | 'desvioRutaAlertaM' | 'sinSenalAlertaMin' | 'velocidadMaximaKmh';
+const UMBRALES: { clave: ClaveUmbral; titulo: string; unidad: string; ayuda: string }[] = [
+  { clave: 'avisoCercaniaMinutos', titulo: 'Aviso de cercanía al vecino', unidad: 'minutos antes',
+    ayuda: 'Cuántos minutos antes de la llegada estimada se avisa al vecino que el camión está cerca.' },
+  { clave: 'avisoCercaniaRadioM', titulo: 'Radio de cercanía', unidad: 'metros',
+    ayuda: 'Distancia del camión a la zona a partir de la cual se considera «cerca» para el aviso.' },
+  { clave: 'recordatorioConductorMin', titulo: 'Recordatorio al conductor', unidad: 'minutos antes de la franja',
+    ayuda: 'Cuántos minutos antes de que empiece su franja se le recuerda al conductor su asignación.' },
+  { clave: 'tiempoQuietoAlertaMin', titulo: 'Alerta de tiempo quieto', unidad: 'minutos',
+    ayuda: 'Si el camión permanece detenido más de este tiempo, se genera la alerta «Tiempo quieto» en Operación.' },
+  { clave: 'desvioRutaAlertaM', titulo: 'Alerta de desvío de ruta', unidad: 'metros',
+    ayuda: 'Distancia máxima al recorrido planificado antes de generar la alerta «Fuera de ruta».' },
+  { clave: 'sinSenalAlertaMin', titulo: 'Alerta sin señal', unidad: 'minutos',
+    ayuda: 'Si el camión deja de enviar su posición por más de este tiempo, se genera la alerta «Sin señal».' },
+  { clave: 'velocidadMaximaKmh', titulo: 'Velocidad máxima', unidad: 'km/h',
+    ayuda: 'Sobre esta velocidad se genera la alerta «Velocidad excesiva».' },
+];
+
+export function Configuracion({ avisar }: { avisar: Avisar }) {
+  const carga = useCarga<ConfiguracionOrganizacion>(() => api.configuracion());
+  const [form, setForm] = useState<ConfiguracionOrganizacion | null>(null);
+  const [guardando, setGuardando] = useState(false);
+  const [error, setError] = useState('');
+  const [exito, setExito] = useState('');
+
+  useEffect(() => {
+    if (carga.datos) setForm(structuredClone(carga.datos));
+  }, [carga.datos]);
+
+  if (carga.cargando && !form) {
+    return <><Titulo titulo="Configuración" sub="Organización, franjas horarias y umbrales de alerta" /><Cargando texto="Cargando la configuración…" /></>;
+  }
+  if (carga.error && !form) {
+    return <><Titulo titulo="Configuración" sub="Organización, franjas horarias y umbrales de alerta" /><ErrorCaja mensaje={carga.error} reintentar={carga.recargar} /></>;
+  }
+  if (!form) return null;
+
+  const cambiar = <K extends keyof ConfiguracionOrganizacion>(clave: K, valor: ConfiguracionOrganizacion[K]) => {
+    setForm({ ...form, [clave]: valor }); setExito('');
+  };
+  const cambiarFranja = (indice: number, cambios: Partial<FranjaConfiguracion>) => {
+    cambiar('franjas', form.franjas.map((f, i) => (i === indice ? { ...f, ...cambios } : f)));
+  };
+  const agregarFranja = () => cambiar('franjas', [...form.franjas, {
+    id: `nueva-${Date.now()}`, nombre: 'Nueva franja',
+    horaInicio: '09:00', horaFin: '11:30', activa: true, etiqueta: '9:00-11:30',
+  }]);
+  const quitarFranja = (indice: number) =>
+    cambiar('franjas', form.franjas.filter((_, i) => i !== indice));
+
+  const validar = (): string[] => {
+    const errores: string[] = [];
+    if (!form.nombreOrganizacion.trim()) errores.push('Escribe el nombre de la organización.');
+    if (!form.zonaHoraria.trim()) errores.push('Elige o escribe la zona horaria.');
+    if (form.diasServicio.length === 0) errores.push('Elige al menos un día de servicio.');
+    if (form.franjas.length === 0) errores.push('Agrega al menos una franja horaria.');
+    if (form.franjas.length > 0 && !form.franjas.some((f) => f.activa)) {
+      errores.push('Deja al menos una franja activa: son las que se ofrecen en Planificación y Rutas.');
+    }
+    const etiquetas = new Set<string>();
+    form.franjas.forEach((f, i) => {
+      const nombre = f.nombre.trim() || `Franja ${i + 1}`;
+      if (!f.nombre.trim()) errores.push(`La franja ${i + 1} necesita un nombre.`);
+      if (!f.horaInicio || !f.horaFin) errores.push(`«${nombre}»: completa la hora de inicio y de fin.`);
+      else if (f.horaInicio >= f.horaFin) errores.push(`«${nombre}»: la hora de inicio debe ser menor que la de fin.`);
+      const etiqueta = etiquetaFranja(f.horaInicio, f.horaFin);
+      if (etiquetas.has(etiqueta)) errores.push(`Hay dos franjas con el mismo horario (${etiqueta}): deja una sola.`);
+      etiquetas.add(etiqueta);
+    });
+    UMBRALES.forEach(({ clave, titulo }) => {
+      const valor = form[clave];
+      if (!Number.isFinite(valor) || valor <= 0) errores.push(`«${titulo}» debe ser un número mayor que cero.`);
+    });
+    return errores;
+  };
+
+  const guardar = async () => {
+    setError(''); setExito('');
+    const errores = validar();
+    if (errores.length) { setError(errores.join(' ')); return; }
+    setGuardando(true);
+    try {
+      const guardada = await api.guardarConfiguracion({
+        organizacionId: form.organizacionId || undefined,
+        nombreOrganizacion: form.nombreOrganizacion.trim(),
+        zonaHoraria: form.zonaHoraria.trim(),
+        diasServicio: [...form.diasServicio].sort((a, b) => a - b),
+        franjas: form.franjas.map((f) => ({
+          // Las franjas nuevas viajan sin id: lo asigna el servidor.
+          ...(f.id && !f.id.startsWith('nueva-') ? { id: f.id } : {}),
+          nombre: f.nombre.trim(), horaInicio: f.horaInicio, horaFin: f.horaFin,
+          activa: f.activa, etiqueta: etiquetaFranja(f.horaInicio, f.horaFin),
+        })),
+        avisoCercaniaMinutos: form.avisoCercaniaMinutos,
+        avisoCercaniaRadioM: form.avisoCercaniaRadioM,
+        recordatorioConductorMin: form.recordatorioConductorMin,
+        tiempoQuietoAlertaMin: form.tiempoQuietoAlertaMin,
+        desvioRutaAlertaM: form.desvioRutaAlertaM,
+        sinSenalAlertaMin: form.sinSenalAlertaMin,
+        velocidadMaximaKmh: form.velocidadMaximaKmh,
+      });
+      setForm(guardada);
+      const mensaje = 'Configuración guardada. Las franjas activas ya se ofrecen en Planificación y Rutas, y los umbrales alimentan las alertas de Operación.';
+      setExito(mensaje);
+      avisar(mensaje);
+    } catch (e) {
+      setError(mensajeError(e));
+    } finally { setGuardando(false); }
+  };
+
+  const zonaEnLista = ZONAS_HORARIAS.some((z) => z.valor === form.zonaHoraria);
+
+  return (
+    <>
+      <Titulo titulo="Configuración"
+        sub="Todo lo asignable de la organización: días, franjas horarias, avisos y umbrales de alerta. Solo el administrador guarda cambios." />
+      {error && <p className="alerta" role="alert">{error}</p>}
+      {exito && <p className="exito-caja" role="status"><span>{exito}</span></p>}
+
+      <Tarjeta>
+        <h2>Organización</h2>
+        <div className="formulario rejilla-form">
+          <label>Nombre de la organización
+            <input value={form.nombreOrganizacion}
+              onChange={(e) => cambiar('nombreOrganizacion', e.target.value)}
+              placeholder="Ej. Municipalidad o empresa de limpieza" />
+          </label>
+          <label>Zona horaria
+            <select value={zonaEnLista ? form.zonaHoraria : '__otra'}
+              onChange={(e) => { if (e.target.value !== '__otra') cambiar('zonaHoraria', e.target.value); }}>
+              {ZONAS_HORARIAS.map((z) => <option key={z.valor} value={z.valor}>{z.texto}</option>)}
+              {!zonaEnLista && <option value="__otra">{form.zonaHoraria} (escrita a mano)</option>}
+            </select>
+          </label>
+          <label>O escribe otra zona horaria
+            <input value={form.zonaHoraria}
+              onChange={(e) => cambiar('zonaHoraria', e.target.value)}
+              placeholder="Formato IANA, ej. America/Lima" />
+          </label>
+          <label>Días de servicio
+            <ChipsDias dias={form.diasServicio} cambiar={(dias) => cambiar('diasServicio', dias)} />
+          </label>
+        </div>
+        <p className="nota">Días en que opera el servicio: {nombresDias(form.diasServicio) || 'ninguno elegido'}.
+          La zona horaria manda en franjas, recordatorios y alertas.</p>
+      </Tarjeta>
+
+      <Tarjeta>
+        <div className="fila-entre">
+          <h2>Franjas horarias</h2>
+          <button type="button" className="btn btn-suave" onClick={agregarFranja}>+ Agregar franja</button>
+        </div>
+        <p className="nota">Las franjas <strong>activas</strong> son las que se pueden asignar en Planificación y en el editor de Rutas
+          (se guardan por su etiqueta, ej. 9:00-11:30). Desactiva una franja para dejar de ofrecerla sin borrarla.</p>
+        {form.franjas.length === 0 ? (
+          <Vacio titulo="Sin franjas" detalle="Agrega la primera franja horaria del servicio." />
+        ) : (
+          <ul className="lista franjas-editor">
+            {form.franjas.map((f, i) => (
+              <li key={f.id || i} className={`franja-fila ${f.activa ? '' : 'inactiva'}`}>
+                <label>Nombre
+                  <input value={f.nombre} aria-label={`Nombre de la franja ${i + 1}`}
+                    onChange={(e) => cambiarFranja(i, { nombre: e.target.value })}
+                    placeholder="Ej. Media mañana" />
+                </label>
+                <label>Inicio
+                  <input type="time" value={f.horaInicio} aria-label={`Hora de inicio de ${f.nombre}`}
+                    onChange={(e) => cambiarFranja(i, { horaInicio: e.target.value })} />
+                </label>
+                <label>Fin
+                  <input type="time" value={f.horaFin} aria-label={`Hora de fin de ${f.nombre}`}
+                    onChange={(e) => cambiarFranja(i, { horaFin: e.target.value })} />
+                </label>
+                <span className="franja-etiqueta">
+                  <Chip tono={f.activa ? 'menta' : 'gris'}>{etiquetaFranja(f.horaInicio, f.horaFin)}</Chip>
+                </span>
+                <label className="check franja-activa">
+                  <input type="checkbox" checked={f.activa}
+                    onChange={(e) => cambiarFranja(i, { activa: e.target.checked })} /> Activa
+                </label>
+                <button type="button" className="btn btn-suave btn-rojo"
+                  aria-label={`Eliminar la franja ${f.nombre}`} onClick={() => quitarFranja(i)}>
+                  Eliminar
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Tarjeta>
+
+      <Tarjeta>
+        <h2>Avisos y umbrales de alerta</h2>
+        <p className="nota">Con estos valores el sistema avisa al vecino, recuerda al conductor y genera las alertas
+          que el administrador ve en Operación (fuera de ruta, sin señal, tiempo quieto, velocidad excesiva).</p>
+        <div className="formulario rejilla-form umbrales">
+          {UMBRALES.map(({ clave, titulo, unidad, ayuda }) => (
+            <label key={clave}>{titulo} ({unidad})
+              <input type="number" min="1" step="1" inputMode="numeric"
+                value={Number.isFinite(form[clave]) ? form[clave] : ''}
+                onChange={(e) => cambiar(clave, e.target.value === '' ? Number.NaN : Number(e.target.value))} />
+              <small className="campo-ayuda">{ayuda}</small>
+            </label>
+          ))}
+        </div>
+      </Tarjeta>
+
+      <Tarjeta>
+        <div className="fila-entre">
+          <span className="nota">
+            {form.actualizadaEn
+              ? `Última actualización: ${fechaHora(form.actualizadaEn)}`
+              : 'Todavía sin guardar en el servidor.'}
+          </span>
+          <span className="acciones">
+            <button type="button" className="btn btn-suave" disabled={guardando}
+              onClick={() => { setError(''); setExito(''); carga.recargar(); }}>
+              Descartar y recargar
+            </button>
+            <button type="button" className="btn btn-primario btn-grande" disabled={guardando}
+              onClick={() => void guardar()}>
+              {guardando ? 'Guardando…' : 'Guardar configuración'}
+            </button>
+          </span>
+        </div>
+      </Tarjeta>
     </>
   );
 }
@@ -1651,9 +2388,9 @@ export function Identidad() {
           <Tarjeta>
             <h2>Permisos por rol</h2>
             <ul className="lista">
-              <li className="borde bloque"><strong>Administrador</strong><br /><small>Todo el panel: operación, planificación, flota, incidencias, auditoría, panel IA, ciudadanía, notificaciones e identidad.</small></li>
-              <li className="borde bloque"><strong>Planificación</strong><br /><small>Todo el panel operativo: asigna rutas a conductores y publica turnos.</small></li>
-              <li className="borde bloque"><strong>Conductor</strong><br /><small>Su operación, incidencias y notificaciones. No ve planificación ni identidad.</small></li>
+              <li className="borde bloque"><strong>Administrador</strong><br /><small>Todo el panel: operación, planificación, flota, incidencias, auditoría, panel IA, ciudadanía, notificaciones, identidad y configuración (franjas, días y umbrales de alerta).</small></li>
+              <li className="borde bloque"><strong>Planificación</strong><br /><small>Todo el panel operativo: asigna rutas a conductores (también periódicas) y publica turnos. Usa las franjas de Configuración, pero no la edita.</small></li>
+              <li className="borde bloque"><strong>Conductor</strong><br /><small>«Mis asignaciones» (hoy y próximos: confirma, rechaza e inicia su turno), su operación, incidencias y notificaciones. No ve planificación ni identidad.</small></li>
               <li className="borde bloque"><strong>Vecino</strong><br /><small>Avisos de su zona, reportar incidencias y notificaciones. No ve el panel interno.</small></li>
             </ul>
           </Tarjeta>
