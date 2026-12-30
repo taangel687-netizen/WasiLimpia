@@ -123,11 +123,21 @@ export class EstimarDto {
 }
 
 export class CrearAsignacionDto {
-  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'fecha debe ser YYYY-MM-DD' }) fecha!: string;
+  /** Compatibilidad: si no viene fechaInicio, fecha es el inicio (una_vez). */
+  @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'fecha debe ser YYYY-MM-DD' }) fecha?: string;
   @Matches(/^\d{1,2}:\d{2}\s*-\s*\d{1,2}:\d{2}$/, { message: 'franja debe ser como 9:00-11:30' }) franja!: string;
   @IsString() rutaId!: string;
   @IsString() vehiculoId!: string;
   @IsString() conductorId!: string;
+  @IsOptional() @IsEnum(['una_vez', 'diaria', 'semanal', 'laborables'])
+  frecuencia?: 'una_vez' | 'diaria' | 'semanal' | 'laborables';
+  /** Solo semanal: 1=lunes .. 7=domingo. */
+  @IsOptional() @IsArray() @IsInt({ each: true }) @Min(1, { each: true }) @Max(7, { each: true })
+  diasSemana?: number[];
+  @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'fechaInicio debe ser YYYY-MM-DD' })
+  fechaInicio?: string;
+  @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'fechaFin debe ser YYYY-MM-DD' })
+  fechaFin?: string;
 }
 export class CrearPublicacionDto {
   @IsString() zonaId!: string;

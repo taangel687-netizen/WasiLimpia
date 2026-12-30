@@ -1,5 +1,6 @@
 import { Asignacion, Estimacion, Turno, Zona, Ruta } from '../datos/tipos';
 import { fechaLima, parseFranja } from './fechas';
+import { fechasDeAsignacion } from '../planificacion/recurrencia';
 
 export interface PedidoAsignacion {
   fecha: string; franja: string; vehiculoId: string; conductorId: string;
@@ -12,8 +13,9 @@ const mismaFranja = (a: string, b: string): boolean => {
 
 /**
  * Conflicto de asignación: mismo conductor o vehículo en la misma fecha+franja,
- * contando asignaciones existentes y turnos abiertos (activo/pausado/programado
- * de esa fecha) cuya franja coincide. Devuelve el motivo o null.
+ * contando asignaciones existentes (las periódicas se expanden a sus fechas)
+ * y turnos abiertos (activo/pausado/programado de esa fecha) cuya franja
+ * coincide. Devuelve el motivo o null.
  */
 export function conflictoAsignacion(
   pedido: PedidoAsignacion,
@@ -22,10 +24,12 @@ export function conflictoAsignacion(
   rutas: Ruta[],
   zonas: Zona[],
   excluirAsignacionId?: string,
+  diasServicio?: number[],
 ): string | null {
   for (const a of asignaciones) {
     if (a.id === excluirAsignacionId) continue;
-    if (a.fecha !== pedido.fecha || !mismaFranja(a.franja, pedido.franja)) continue;
+    if (!mismaFranja(a.franja, pedido.franja)) continue;
+    if (!fechasDeAsignacion(a, pedido.fecha, diasServicio).includes(pedido.fecha)) continue;
     if (a.conductorId === pedido.conductorId) {
       return `El conductor ya está asignado el ${pedido.fecha} en la franja ${pedido.franja}`;
     }
@@ -35,6 +39,7 @@ export function conflictoAsignacion(
   }
   for (const t of turnos) {
     if (t.estado === 'cerrado' || t.fechaServicio !== pedido.fecha) continue;
+    if (excluirAsignacionId && t.asignacionId === excluirAsignacionId) continue;
     const ruta = rutas.find((r) => r.id === t.rutaId);
     const franjaTurno = t.franja ?? zonas.find((z) => z.id === ruta?.zonaId)?.franja;
     if (!franjaTurno || !mismaFranja(franjaTurno, pedido.franja)) continue;
