@@ -1,0 +1,14 @@
+# Nunca subir credenciales ni entornos
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.keystore
+.venv/
+__pycache__/
+*.ckpt
+# Android / Gradle
+.gradle/
+build/
+local.properties

@@ -1,0 +1,106 @@
+openapi: 3.0.3
+info:
+  title: Servicio ETA de WasiLimpia
+  version: 0.1.0
+  description: >
+    Estimación de llegada del camión recolector con IA (MindSpore, Huawei).
+    Si el modelo MindSpore no está disponible, responde un estimador de
+    respaldo equivalente y el campo `motor` dice cuál respondió.
+    Los datos de entrenamiento iniciales son SIMULADOS, marcados como tales.
+servers:
+  - url: http://127.0.0.1:8001
+    description: Desarrollo local (services/eta)
+paths:
+  /salud:
+    get:
+      summary: Estado del servicio
+      operationId: salud
+      responses:
+        '200':
+          description: Servicio activo
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  estado:
+                    type: string
+                    example: ok
+                  servicio:
+                    type: string
+                    example: eta-wasilimpia
+  /estimar:
+    post:
+      summary: Estimar minutos de llegada del camión
+      operationId: estimar
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SolicitudEstimacion'
+            example:
+              distancia_km: 0.6
+              velocidad_kmh: 12
+              hora: 9
+              zona: mercado
+              paradas_restantes: 4
+      responses:
+        '200':
+          description: Estimación calculada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RespuestaEstimacion'
+              example:
+                minutos: 8.0
+                motor: mindspore
+        '400':
+          description: Solicitud inválida
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+components:
+  schemas:
+    SolicitudEstimacion:
+      type: object
+      required: [distancia_km, velocidad_kmh, hora, paradas_restantes]
+      properties:
+        distancia_km:
+          type: number
+          minimum: 0
+          description: Distancia restante de la ruta hasta la casa, en km
+        velocidad_kmh:
+          type: number
+          exclusiveMinimum: 0
+          description: Velocidad reciente del camión, en km/h
+        hora:
+          type: integer
+          minimum: 0
+          maximum: 23
+          description: Hora local del servicio (0-23)
+        zona:
+          type: string
+          enum: [mercado, centro-este, centro-norte, ronda-norte]
+          description: Zona de recolección (opcional; otra zona = factor 1.0)
+        paradas_restantes:
+          type: integer
+          minimum: 0
+          description: Paradas del camión antes de llegar a la casa
+    RespuestaEstimacion:
+      type: object
+      required: [minutos, motor]
+      properties:
+        minutos:
+          type: number
+          minimum: 1
+          maximum: 120
+          description: Minutos estimados de llegada
+        motor:
+          type: string
+          enum: [mindspore, respaldo]
+          description: Qué motor calculó la estimación

@@ -1,0 +1,4 @@
+# El servicio corre solo con la librería estándar de Python.
+# MindSpore (Huawei) es opcional: solo para entrenar y servir el modelo IA.
+# Instalación (CPU, wheel ~800 MB): pip install mindspore
+# mindspore>=2.2
