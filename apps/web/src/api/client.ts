@@ -1,12 +1,18 @@
 import {
-  asignacionesDemo, camionesDemo, conductoresDemo, flotaDemo, historialDemo,
-  incidenciasDemo, miembrosDemo, notificacionesDemo, panelIaDemo,
-  paradasAuditoriaDemo, publicacionesDemo, resumenDemo, rutasDemo, zonasDemo,
+  alertasDemo, asignacionesDemo, camionesDemo, conductoresDemo,
+  configuracionDemo, flotaDemo, historialDemo, incidenciasDemo, miembrosDemo,
+  misAsignacionesDemo,
+  notificacionesDemo, panelIaDemo, paradasAuditoriaDemo, publicacionesDemo,
+  resumenDemo, rutasDemo, zonasDemo,
 } from '../data/demo';
 import type {
-  Asignacion, AuditoriaTurno, Camion, Conductor, EstadoIncidencia, Incidencia,
-  Miembro, Notificacion, PanelIa, ParadaRuta, Publicacion, Punto, PuntoRuta,
-  ResumenOperacion, Ruta, TurnoHistorial, Usuario, Vehiculo, Zona,
+  Alerta, Asignacion, AuditoriaTurno, Camion, Conductor,
+  ConfiguracionOrganizacion, EstadoAlerta, EstadoIncidencia,
+  ConfirmacionConductor, FranjaConfiguracion, FrecuenciaAsignacion,
+  Incidencia, MiAsignacion, Miembro, Notificacion, PanelIa,
+  ParadaRuta, Publicacion, Punto, PuntoRuta, ResultadoAsignacion,
+  ResumenOperacion, Ruta,
+  TipoAlerta, TurnoHistorial, Usuario, Vehiculo, Zona,
 } from '../types';
 
 /**
@@ -294,6 +300,7 @@ function mapearTurnoResumen(o: Obj): Camion {
     motorEta: txt(o.motorEta) || undefined,
     fuente: txt(o.fuenteGps).toLowerCase().includes('rastreador') ? 'rastreador' : 'telefono',
     franja: txt(o.franja, '—'),
+    confirmacionConductor: leerConfirmacion(o.confirmacionConductor),
     ultimaSenal: pos ? haceCuanto(pos.registradaEn ?? pos.creadaEn) : 'sin posición aún',
     lat, lng,
     rumbo: pos ? num(pos.rumbo ?? pos.heading ?? pos.direccion) : null,
@@ -388,6 +395,21 @@ async function catalogoRutasSilencioso(): Promise<Ruta[]> {
 }
 function invalidarCatalogoRutas() { catalogoCache = null; }
 
+const FRECUENCIAS: FrecuenciaAsignacion[] = ['una_vez', 'diaria', 'semanal', 'laborables'];
+function leerFrecuencia(v: unknown): FrecuenciaAsignacion | undefined {
+  const f = txt(v) as FrecuenciaAsignacion;
+  return FRECUENCIAS.includes(f) ? f : undefined;
+}
+function leerConfirmacion(v: unknown): ConfirmacionConductor | undefined {
+  const c = txt(v) as ConfirmacionConductor;
+  return c === 'pendiente' || c === 'confirmada' || c === 'rechazada' ? c : undefined;
+}
+function leerDias(v: unknown): number[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const dias = v.map((d) => num(d)).filter((d): d is number => d !== null && d >= 1 && d <= 7);
+  return dias.length ? [...new Set(dias)].sort((a, b) => a - b) : undefined;
+}
+
 function mapearAsignacion(o: Obj): Asignacion {
   return {
     id: txt(o.id),
@@ -401,6 +423,11 @@ function mapearAsignacion(o: Obj): Asignacion {
     conductorId: txt(o.conductorId ?? anidado(o, 'conductor').id),
     conductorNombre: txt(o.conductorNombre ?? anidado(o, 'conductor').nombre, 'Conductor'),
     estado: txt(o.estado, 'borrador'),
+    frecuencia: leerFrecuencia(o.frecuencia),
+    diasSemana: leerDias(o.diasSemana),
+    fechaInicio: txt(o.fechaInicio).slice(0, 10) || undefined,
+    fechaFin: txt(o.fechaFin).slice(0, 10) || undefined,
+    confirmacionConductor: leerConfirmacion(o.confirmacionConductor),
   };
 }
 
@@ -463,6 +490,7 @@ function mapearHistorial(o: Obj): TurnoHistorial {
     zona: txt(o.zonaNombre ?? anidado(o, 'zona').nombre, 'Zona'),
     conductor: txt(o.conductorNombre ?? anidado(o, 'conductor').nombre, 'Conductor'),
     unidad: txt(o.vehiculoCodigo ?? anidado(o, 'vehiculo').codigo, 'Unidad'),
+    franja: txt(o.franja) || undefined,
     rutaId: txt(o.rutaId ?? anidado(o, 'ruta').id) || undefined,
     zonaId: txt(o.zonaId ?? anidado(o, 'zona').id) || undefined,
     vehiculoId: txt(o.vehiculoId ?? anidado(o, 'vehiculo').id) || undefined,
@@ -478,6 +506,107 @@ function mapearHistorial(o: Obj): TurnoHistorial {
   };
 }
 
+/** «09:00» → «9:00», para armar la etiqueta de una franja. */
+export const horaCorta = (hhmm: string): string => hhmm.replace(/^0(?=\d:)/, '');
+export const etiquetaFranja = (horaInicio: string, horaFin: string): string =>
+  `${horaCorta(horaInicio)}-${horaCorta(horaFin)}`;
+
+function mapearFranja(o: Obj): FranjaConfiguracion {
+  const horaInicio = txt(o.horaInicio, '09:00');
+  const horaFin = txt(o.horaFin, '11:30');
+  return {
+    id: txt(o.id),
+    nombre: txt(o.nombre ?? o.name, 'Franja'),
+    horaInicio,
+    horaFin,
+    activa: o.activa !== false,
+    etiqueta: txt(o.etiqueta) || etiquetaFranja(horaInicio, horaFin),
+  };
+}
+
+function mapearConfiguracion(crudo: unknown): ConfiguracionOrganizacion {
+  const o = esObj(crudo) ? crudo : {};
+  const dias = Array.isArray(o.diasServicio)
+    ? o.diasServicio.map((d) => num(d)).filter((d): d is number => d !== null && d >= 1 && d <= 7)
+    : [];
+  return {
+    organizacionId: txt(o.organizacionId),
+    nombreOrganizacion: txt(o.nombreOrganizacion ?? o.nombre, 'Organización'),
+    zonaHoraria: txt(o.zonaHoraria, 'America/Lima'),
+    diasServicio: [...new Set(dias)].sort((a, b) => a - b),
+    franjas: lista(o.franjas).map(mapearFranja),
+    avisoCercaniaMinutos: num(o.avisoCercaniaMinutos) ?? 0,
+    avisoCercaniaRadioM: num(o.avisoCercaniaRadioM) ?? 0,
+    tiempoQuietoAlertaMin: num(o.tiempoQuietoAlertaMin) ?? 0,
+    desvioRutaAlertaM: num(o.desvioRutaAlertaM) ?? 0,
+    sinSenalAlertaMin: num(o.sinSenalAlertaMin) ?? 0,
+    velocidadMaximaKmh: num(o.velocidadMaximaKmh) ?? 0,
+    recordatorioConductorMin: num(o.recordatorioConductorMin) ?? 60,
+    actualizadaEn: txt(o.actualizadaEn),
+  };
+}
+
+const TIPOS_ALERTA: TipoAlerta[] = ['fuera_de_ruta', 'sin_senal', 'tiempo_quieto', 'velocidad_excesiva'];
+const ESTADOS_ALERTA: EstadoAlerta[] = ['activa', 'reconocida', 'resuelta'];
+
+function mapearAlerta(o: Obj): Alerta {
+  const tipo = txt(o.tipo) as TipoAlerta;
+  const estado = txt(o.estado) as EstadoAlerta;
+  return {
+    id: txt(o.id),
+    turnoId: txt(o.turnoId),
+    vehiculoCodigo: txt(o.vehiculoCodigo ?? anidado(o, 'vehiculo').codigo, 'Unidad'),
+    conductorNombre: txt(o.conductorNombre ?? anidado(o, 'conductor').nombre, 'Sin conductor'),
+    zonaNombre: txt(o.zonaNombre ?? anidado(o, 'zona').nombre, 'Zona'),
+    rutaNombre: txt(o.rutaNombre ?? anidado(o, 'ruta').nombre, ''),
+    franja: txt(o.franja, '—'),
+    tipo: TIPOS_ALERTA.includes(tipo) ? tipo : 'fuera_de_ruta',
+    estado: ESTADOS_ALERTA.includes(estado) ? estado : 'activa',
+    detalle: txt(o.detalle ?? o.descripcion ?? o.mensaje),
+    valorMedido: num(o.valorMedido),
+    umbral: num(o.umbral),
+    unidad: txt(o.unidad),
+    creadaEn: txt(o.creadaEn ?? o.createdAt),
+    actualizadaEn: txt(o.actualizadaEn ?? o.updatedAt),
+  };
+}
+
+/** Ocurrencias de una asignación periódica en modo demo (tope 14). */
+function expandirFechasDemo(dto: NuevaAsignacion): string[] {
+  const [y, m, d] = dto.fechaInicio.split('-').map(Number);
+  const inicio = new Date(y, (m || 1) - 1, d || 1);
+  const fin = dto.fechaFin ? new Date(`${dto.fechaFin}T23:59:59`) : null;
+  const fechas: string[] = [];
+  for (let i = 0; i < 60 && fechas.length < 14; i += 1) {
+    const dia = new Date(inicio); dia.setDate(inicio.getDate() + i);
+    if (fin && dia > fin) break;
+    const diaSemana = ((dia.getDay() + 6) % 7) + 1; // 1 = lunes … 7 = domingo
+    const toca = dto.frecuencia === 'una_vez' ? i === 0
+      : dto.frecuencia === 'diaria' ? true
+      : dto.frecuencia === 'laborables' ? diaSemana <= 5
+      : (dto.diasSemana ?? []).includes(diaSemana);
+    if (toca) fechas.push(dia.toLocaleDateString('en-CA'));
+    if (dto.frecuencia === 'una_vez') break;
+    if (!fin && fechas.length >= 7) break; // sin fecha fin: una semana de muestra
+  }
+  return fechas.length ? fechas : [dto.fechaInicio];
+}
+
+function mapearMiAsignacion(o: Obj): MiAsignacion {
+  return {
+    asignacionId: txt(o.asignacionId ?? o.id),
+    fecha: txt(o.fecha).slice(0, 10),
+    franja: txt(o.franja, '—'),
+    rutaNombre: txt(o.rutaNombre ?? anidado(o, 'ruta').nombre, 'Ruta'),
+    zonaNombre: txt(o.zonaNombre ?? anidado(o, 'zona').nombre, 'Zona'),
+    vehiculoCodigo: txt(o.vehiculoCodigo ?? anidado(o, 'vehiculo').codigo, 'Unidad'),
+    paradas: leerParadas(o.paradas).map((p) => ({ orden: p.orden, nombre: p.nombre })),
+    confirmacionConductor: leerConfirmacion(o.confirmacionConductor) ?? 'pendiente',
+    turnoId: txt(o.turnoId) || null,
+    estadoTurno: txt(o.estadoTurno ?? o.estado, 'sin_turno'),
+  };
+}
+
 function paresEtiquetaValor(o: Obj, excluir: string[] = []): { etiqueta: string; valor: string }[] {
   return Object.entries(o)
     .filter(([k, v]) => !excluir.includes(k) && (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean'))
@@ -489,12 +618,36 @@ function paresEtiquetaValor(o: Obj, excluir: string[] = []): { etiqueta: string;
 }
 
 /* ---------- API pública ---------- */
-export interface NuevaAsignacion { fecha: string; franja: string; rutaId: string; vehiculoId: string; conductorId: string }
+export interface NuevaAsignacion {
+  /** Fecha de la primera ocurrencia; viaja también como fechaInicio. */
+  fecha: string; franja: string; rutaId: string; vehiculoId: string; conductorId: string;
+  frecuencia: FrecuenciaAsignacion;
+  diasSemana?: number[]; // 1 = lunes … 7 = domingo (semanal)
+  fechaInicio: string;
+  fechaFin?: string;
+}
 export interface NuevaIncidencia { titulo: string; descripcion: string; tipo?: string; zonaId?: string; ubicacion?: string }
 export interface NuevaPublicacion { zonaId: string; titulo: string; mensaje: string }
 export interface DatosVehiculo { codigo: string; placa: string; capacidadKg: number; fuenteGps: 'telefono' | 'rastreador'; rastreadorId?: string; conductorId?: string }
 export interface DatosConductor { nombre: string; licencia: string; correo?: string; clave?: string }
 export interface FiltrosHistorial { fecha?: string; zonaId?: string; rutaId?: string; vehiculoId?: string; conductorId?: string }
+/** Cuerpo del PUT /configuracion: el mismo de la lectura, sin
+ *  actualizadaEn (la pone el servidor) y con id solo en las franjas
+ *  que ya existían; las nuevas viajan sin id para que lo asigne él. */
+export interface DatosConfiguracion {
+  organizacionId?: string;
+  nombreOrganizacion: string;
+  zonaHoraria: string;
+  diasServicio: number[];
+  franjas: { id?: string; nombre: string; horaInicio: string; horaFin: string; activa: boolean; etiqueta: string }[];
+  avisoCercaniaMinutos: number;
+  avisoCercaniaRadioM: number;
+  tiempoQuietoAlertaMin: number;
+  desvioRutaAlertaM: number;
+  sinSenalAlertaMin: number;
+  velocidadMaximaKmh: number;
+  recordatorioConductorMin: number;
+}
 /** Lo que se guarda desde el editor de rutas sobre el mapa. */
 export interface DatosRuta {
   nombre: string; zonaId: string; franja: string;
@@ -586,16 +739,49 @@ export const api = {
           }
         });
       }
+      const alertasActivas = lista(o.alertasActivas).map(mapearAlerta);
       return {
         generadoEn: txt(o.generadoEn, new Date().toISOString()),
         conteos: {
           turnosActivos: num(conteos.turnosActivos) ?? 0,
           incidenciasAbiertas: num(conteos.incidenciasAbiertas) ?? 0,
           avisosHoy: num(conteos.avisosHoy) ?? 0,
+          alertasActivas: num(conteos.alertasActivas) ?? alertasActivas.length,
         },
         turnos,
+        alertasActivas,
       };
     }, () => resumenDemo);
+  },
+  /* Alertas de operación (fuera de ruta, sin señal, quieto, velocidad) */
+  alertas(estado?: EstadoAlerta): Promise<Alerta[]> {
+    const query = estado ? `?estado=${encodeURIComponent(estado)}` : '';
+    return conRespaldo(async () => lista(await pedir(`/alertas${query}`)).map(mapearAlerta),
+      () => (estado ? alertasDemo.filter((a) => a.estado === estado) : alertasDemo));
+  },
+  reconocerAlerta(id: string): Promise<Alerta> {
+    return mutacion(async () => mapearAlerta(await pedir<Obj>(`/alertas/${id}/reconocer`, { metodo: 'PATCH' })),
+      () => ({ ...(alertasDemo.find((a) => a.id === id) ?? alertasDemo[0]), id, estado: 'reconocida' as EstadoAlerta }));
+  },
+  resolverAlerta(id: string): Promise<Alerta> {
+    return mutacion(async () => mapearAlerta(await pedir<Obj>(`/alertas/${id}/resolver`, { metodo: 'PATCH' })),
+      () => ({ ...(alertasDemo.find((a) => a.id === id) ?? alertasDemo[0]), id, estado: 'resuelta' as EstadoAlerta }));
+  },
+
+  /* Configuración de la organización (franjas, días, umbrales) */
+  configuracion(): Promise<ConfiguracionOrganizacion> {
+    return conRespaldo(async () => mapearConfiguracion(await pedir('/configuracion')),
+      () => configuracionDemo);
+  },
+  guardarConfiguracion(dto: DatosConfiguracion): Promise<ConfiguracionOrganizacion> {
+    return mutacion(async () => mapearConfiguracion(
+      await pedir('/configuracion', { metodo: 'PUT', cuerpo: dto })),
+    () => ({
+      ...dto,
+      organizacionId: dto.organizacionId ?? configuracionDemo.organizacionId,
+      franjas: dto.franjas.map((f, i) => ({ ...f, id: f.id ?? `demo-franja-nueva-${i + 1}` })),
+      actualizadaEn: new Date().toISOString(),
+    }));
   },
   pausarTurno(id: string) { return mutacion(() => pedir(`/turnos/${id}/pausar`, { metodo: 'POST' }), () => null); },
   reanudarTurno(id: string) { return mutacion(() => pedir(`/turnos/${id}/reanudar`, { metodo: 'POST' }), () => null); },
@@ -606,19 +792,59 @@ export const api = {
     return conRespaldo(async () => lista(await pedir('/planificacion/asignaciones')).map(mapearAsignacion),
       () => asignacionesDemo);
   },
-  crearAsignacion(dto: NuevaAsignacion): Promise<Asignacion> {
-    return mutacion(async () => mapearAsignacion(await pedir<Obj>('/planificacion/asignaciones', { metodo: 'POST', cuerpo: dto })),
-      () => ({
-        id: `demo-asig-${Date.now()}`, fecha: dto.fecha, franja: dto.franja,
-        rutaId: dto.rutaId, rutaNombre: rutasDemo.find((r) => r.id === dto.rutaId)?.nombre ?? 'Ruta (demo)',
-        zonaNombre: rutasDemo.find((r) => r.id === dto.rutaId)?.zona ?? '',
-        vehiculoId: dto.vehiculoId, vehiculoCodigo: flotaDemo.find((v) => v.id === dto.vehiculoId)?.unidad ?? 'Unidad (demo)',
-        conductorId: dto.conductorId, conductorNombre: conductoresDemo.find((c) => c.id === dto.conductorId)?.nombre ?? 'Conductor (demo)',
-        estado: 'borrador',
+  /**
+   * Crea una asignación, única o periódica. La respuesta puede venir
+   * como una asignación, como lista o como { asignaciones, conflictos }:
+   * se normaliza a ResultadoAsignacion con los conflictos por fecha.
+   */
+  crearAsignacion(dto: NuevaAsignacion): Promise<ResultadoAsignacion> {
+    return mutacion(async () => {
+      const datos = await pedir('/planificacion/asignaciones', { metodo: 'POST', cuerpo: dto });
+      const o = esObj(datos) ? datos : {};
+      const conflictos = lista(o.conflictos).map((c) => ({
+        fecha: txt(c.fecha).slice(0, 10) || txt(c.fecha),
+        detalle: txt(c.detalle ?? c.mensaje ?? c.motivo, 'Conflicto en esa fecha.'),
       }));
+      const crudas = Array.isArray(datos) ? lista(datos)
+        : lista(o.asignaciones).length ? lista(o.asignaciones)
+        : esObj(o.asignacion) ? [o.asignacion as Obj]
+        : [o];
+      return { asignaciones: crudas.map(mapearAsignacion), conflictos };
+    }, () => {
+      // Demo: se expanden las ocurrencias (tope 14) para ver la serie.
+      const fechas = expandirFechasDemo(dto);
+      return {
+        asignaciones: fechas.map((fecha, i) => ({
+          id: `demo-asig-${Date.now()}-${i}`, fecha, franja: dto.franja,
+          rutaId: dto.rutaId, rutaNombre: rutasDemo.find((r) => r.id === dto.rutaId)?.nombre ?? 'Ruta (demo)',
+          zonaNombre: rutasDemo.find((r) => r.id === dto.rutaId)?.zona ?? '',
+          vehiculoId: dto.vehiculoId, vehiculoCodigo: flotaDemo.find((v) => v.id === dto.vehiculoId)?.unidad ?? 'Unidad (demo)',
+          conductorId: dto.conductorId, conductorNombre: conductoresDemo.find((c) => c.id === dto.conductorId)?.nombre ?? 'Conductor (demo)',
+          estado: 'borrador', frecuencia: dto.frecuencia, diasSemana: dto.diasSemana,
+          fechaInicio: dto.fechaInicio, fechaFin: dto.fechaFin,
+          confirmacionConductor: 'pendiente' as ConfirmacionConductor,
+        })),
+        conflictos: [],
+      };
+    });
   },
   publicarAsignacion(id: string) {
     return mutacion(() => pedir(`/planificacion/asignaciones/${id}/publicar`, { metodo: 'POST' }), () => null);
+  },
+
+  /* Vista del conductor: sus asignaciones de hoy y próximos días */
+  misAsignaciones(): Promise<MiAsignacion[]> {
+    return conRespaldo(async () => lista(await pedir('/conductor/mis-asignaciones')).map(mapearMiAsignacion),
+      () => misAsignacionesDemo);
+  },
+  confirmarMiAsignacion(asignacionId: string) {
+    return mutacion(() => pedir(`/conductor/asignaciones/${asignacionId}/confirmar`, { metodo: 'POST' }), () => null);
+  },
+  rechazarMiAsignacion(asignacionId: string) {
+    return mutacion(() => pedir(`/conductor/asignaciones/${asignacionId}/rechazar`, { metodo: 'POST' }), () => null);
+  },
+  iniciarMiTurno(turnoId: string) {
+    return mutacion(() => pedir(`/conductor/turnos/${turnoId}/iniciar`, { metodo: 'POST' }), () => null);
   },
 
   /* Catálogos */
