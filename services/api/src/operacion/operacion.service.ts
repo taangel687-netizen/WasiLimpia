@@ -6,6 +6,8 @@ import { Almacen } from '../datos/almacen';
 import { trazadoDe } from '../comun/rutas';
 import { Posicion, Turno } from '../datos/tipos';
 import { EtaService } from '../eta/eta.service';
+import { AlertasService } from '../alertas/alertas.service';
+import { PlanificacionService } from '../planificacion/planificacion.service';
 
 const redondear2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -14,7 +16,10 @@ const redondear2 = (n: number) => Math.round(n * 100) / 100;
 export class OperacionService {
   private cacheEta = new Map<string, { clave: string; expira: number; etaMinutos: number | null; motorEta: string | null }>();
 
-  constructor(private almacen: Almacen, private eta: EtaService) {}
+  constructor(
+    private almacen: Almacen, private eta: EtaService,
+    private alertas: AlertasService, private planificacion: PlanificacionService,
+  ) {}
 
   contexto(turno: Turno) {
     const ruta = this.almacen.rutas.find((r) => r.id === turno.rutaId);
@@ -62,8 +67,10 @@ export class OperacionService {
     return resultado;
   }
 
-  /** GET /operacion/resumen */
+  /** GET /operacion/resumen: evalúa alertas y recordatorios antes de responder. */
   async resumen() {
+    const alertasActivas = this.alertas.activas();
+    this.planificacion.revisarRecordatorios();
     const hoy = hoyLima();
     const abiertos = this.almacen.turnos.filter(
       (t) => t.estado === 'activo' || t.estado === 'pausado'
@@ -72,8 +79,12 @@ export class OperacionService {
     const turnos = await Promise.all(abiertos.map(async (turno) => {
       const { ruta, zona, vehiculo, conductor, ultima } = this.contexto(turno);
       const { etaMinutos, motorEta } = await this.etaTurno(turno);
+      const asignacion = this.almacen.asignaciones.find((a) => a.id === turno.asignacionId);
       return {
         turnoId: turno.id,
+        asignacionId: turno.asignacionId ?? null,
+        confirmacionConductor: turno.confirmacionConductor
+          ?? asignacion?.confirmacionConductor ?? null,
         estado: turno.estado,
         vehiculoCodigo: vehiculo?.codigo ?? null,
         conductorNombre: conductor?.nombre ?? null,
@@ -95,7 +106,9 @@ export class OperacionService {
         turnosActivos: this.almacen.turnos.filter((t) => t.estado === 'activo').length,
         incidenciasAbiertas: this.almacen.incidencias.filter((i) => i.estado !== 'resuelta').length,
         avisosHoy: this.almacen.avisos.filter((a) => fechaLima(a.creadoEn) === hoy).length,
+        alertasActivas: alertasActivas.length,
       },
+      alertasActivas,
       turnos,
     };
   }
