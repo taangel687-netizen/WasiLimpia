@@ -59,8 +59,8 @@ class Manejador(BaseHTTPRequestHandler):
 
 
 def main() -> None:
-    puerto = int(os.environ.get("ETA_PUERTO", "8001"))
-    servidor = HTTPServer(("127.0.0.1", puerto), Manejador)
+    puerto = int(os.environ.get("PORT", os.environ.get("ETA_PUERTO", "8001")))
+    servidor = HTTPServer(("0.0.0.0", puerto), Manejador)
     print(f"Servicio ETA de WasiLimpia en http://127.0.0.1:{puerto}")
     servidor.serve_forever()
 
