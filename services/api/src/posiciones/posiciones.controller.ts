@@ -3,10 +3,11 @@ import { LotePosicionesDto, PosicionDto } from '../comun/dtos';
 import { Roles } from '../comun/guardias';
 import { Almacen } from '../datos/almacen';
 import { Posicion } from '../datos/tipos';
+import { AlertasService } from '../alertas/alertas.service';
 
 @Controller('turnos/:turnoId/posiciones')
 export class PosicionesController {
-  constructor(private almacen: Almacen) {}
+  constructor(private almacen: Almacen, private alertas: AlertasService) {}
 
   private turnoAbierto(turnoId: string) {
     const turno = this.almacen.turnos.find((t) => t.id === turnoId);
@@ -33,7 +34,9 @@ export class PosicionesController {
   @Roles('admin', 'conductor') @Post()
   registrar(@Param('turnoId') turnoId: string, @Body() dto: PosicionDto) {
     this.turnoAbierto(turnoId);
-    return this.guardar(turnoId, dto);
+    const posicion = this.guardar(turnoId, dto);
+    this.alertas.evaluar(); // desvío/velocidad/quieto se detectan al instante
+    return posicion;
   }
 
   /** Lote para cuando el celular recupera conexión tras estar sin señal. */
@@ -41,6 +44,7 @@ export class PosicionesController {
   registrarLote(@Param('turnoId') turnoId: string, @Body() dto: LotePosicionesDto) {
     this.turnoAbierto(turnoId);
     const guardadas = dto.posiciones.map((p) => this.guardar(turnoId, p));
+    this.alertas.evaluar();
     return { recibidas: guardadas.length, posiciones: guardadas };
   }
 
