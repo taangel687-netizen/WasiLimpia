@@ -6,10 +6,11 @@ import { Almacen } from '../datos/almacen';
 import { CargaJwt } from '../auth/seguridad';
 import { Turno } from '../datos/tipos';
 import { fechaLima } from '../comun/fechas';
+import { AlertasService } from '../alertas/alertas.service';
 
 @Controller('turnos')
 export class TurnosController {
-  constructor(private almacen: Almacen) {}
+  constructor(private almacen: Almacen, private alertas: AlertasService) {}
 
   @Get() listar() { return this.almacen.turnos; }
   @Get(':id')
@@ -65,6 +66,7 @@ export class TurnosController {
     if (turno.estado === 'cerrado') throw new ConflictException('El turno ya está cerrado');
     turno.estado = 'cerrado';
     turno.fin = new Date().toISOString();
+    this.alertas.evaluar(); // sus alertas se resuelven solas al cerrar
     const vehiculo = this.almacen.vehiculos.find((v) => v.id === turno.vehiculoId);
     const ruta = this.almacen.rutas.find((r) => r.id === turno.rutaId);
     const zona = this.almacen.zonas.find((z) => z.id === ruta?.zonaId);
