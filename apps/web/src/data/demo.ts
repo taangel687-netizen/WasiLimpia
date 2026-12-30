@@ -1,6 +1,7 @@
 import type {
-  Asignacion, Camion, Conductor, Incidencia, Miembro, Notificacion, PanelIa,
-  ParadaDetectada, Publicacion, ResumenOperacion, Ruta, TurnoHistorial, Vehiculo, Zona, ZonaEta,
+  Alerta, Asignacion, Camion, Conductor, ConfiguracionOrganizacion, Incidencia,
+  Miembro, MiAsignacion, Notificacion, PanelIa, ParadaDetectada, Publicacion, ResumenOperacion,
+  Ruta, TurnoHistorial, Vehiculo, Zona, ZonaEta,
 } from '../types';
 
 /**
@@ -21,10 +22,42 @@ export const camionesDemo: Camion[] = [
     trazo: [{x:90,y:260},{x:240,y:240},{x:400,y:290},{x:560,y:240},{x:720,y:280}], trazoLatLng: [[-75.2150,-12.0600],[-75.2135,-12.0592],[-75.2120,-12.0585],[-75.2105,-12.0578]] },
 ];
 
+/** Alertas demo, coherentes con las notificaciones demo (U-09 y U-03). */
+export const alertasDemo: Alerta[] = [
+  { id: 'demo-alerta-1', turnoId: 'demo-turno-4', vehiculoCodigo: 'U-09', conductorNombre: 'Conductor asignado', zonaNombre: 'Ronda Norte', rutaNombre: 'Ronda Norte', franja: '6:30-9:00', tipo: 'sin_senal', estado: 'activa', detalle: 'Sin posición GPS desde hace 14 minutos. (demo)', valorMedido: 14, umbral: 10, unidad: 'min', creadaEn: new Date(Date.now() - 14 * 60000).toISOString(), actualizadaEn: new Date(Date.now() - 14 * 60000).toISOString() },
+  { id: 'demo-alerta-2', turnoId: 'demo-turno-3', vehiculoCodigo: 'U-03', conductorNombre: 'Conductor asignado', zonaNombre: 'Centro-Norte', rutaNombre: 'Centro-Norte', franja: '10:00-12:30', tipo: 'tiempo_quieto', estado: 'activa', detalle: 'Camión detenido 6 minutos en el mismo punto. (demo)', valorMedido: 6, umbral: 5, unidad: 'min', creadaEn: new Date(Date.now() - 6 * 60000).toISOString(), actualizadaEn: new Date(Date.now() - 6 * 60000).toISOString() },
+];
+
 export const resumenDemo: ResumenOperacion = {
   generadoEn: new Date().toISOString(),
-  conteos: { turnosActivos: 3, incidenciasAbiertas: 2, avisosHoy: 1 },
+  conteos: { turnosActivos: 3, incidenciasAbiertas: 2, avisosHoy: 1, alertasActivas: alertasDemo.length },
   turnos: camionesDemo,
+  alertasActivas: alertasDemo,
+};
+
+/** Configuración demo: las mismas franjas que antes vivían fijas en el
+ *  frontend, ahora como dato configurable de la organización. */
+export const configuracionDemo: ConfiguracionOrganizacion = {
+  organizacionId: 'demo-org',
+  nombreOrganizacion: 'WasiLimpia (demo)',
+  zonaHoraria: 'America/Lima',
+  diasServicio: [1, 2, 3, 4, 5, 6],
+  franjas: [
+    { id: 'demo-franja-1', nombre: 'Primera salida', horaInicio: '06:30', horaFin: '09:00', activa: true, etiqueta: '6:30-9:00' },
+    { id: 'demo-franja-2', nombre: 'Mañana', horaInicio: '07:00', horaFin: '09:30', activa: true, etiqueta: '7:00-9:30' },
+    { id: 'demo-franja-3', nombre: 'Media mañana', horaInicio: '09:00', horaFin: '11:30', activa: true, etiqueta: '9:00-11:30' },
+    { id: 'demo-franja-4', nombre: 'Mediodía', horaInicio: '10:00', horaFin: '12:30', activa: true, etiqueta: '10:00-12:30' },
+    { id: 'demo-franja-5', nombre: 'Tarde', horaInicio: '14:00', horaFin: '16:30', activa: true, etiqueta: '14:00-16:30' },
+    { id: 'demo-franja-6', nombre: 'Última salida', horaInicio: '16:00', horaFin: '18:30', activa: true, etiqueta: '16:00-18:30' },
+  ],
+  avisoCercaniaMinutos: 10,
+  avisoCercaniaRadioM: 500,
+  tiempoQuietoAlertaMin: 5,
+  desvioRutaAlertaM: 150,
+  sinSenalAlertaMin: 10,
+  velocidadMaximaKmh: 40,
+  recordatorioConductorMin: 60,
+  actualizadaEn: new Date().toISOString(),
 };
 
 export const zonasDemo: Zona[] = [
@@ -85,9 +118,9 @@ export const rutasDemo: Ruta[] = [
 ];
 
 export const asignacionesDemo: Asignacion[] = [
-  { id: 'demo-asig-1', fecha: 'Hoy', franja: '9:00–11:30', rutaId: 'demo-ruta-1', rutaNombre: 'Mercado', zonaNombre: 'Zona Mercado', vehiculoId: 'demo-veh-1', vehiculoCodigo: 'U-12', conductorId: 'demo-cond-1', conductorNombre: 'Conductor asignado', estado: 'publicada' },
-  { id: 'demo-asig-2', fecha: 'Hoy', franja: '7:00–9:30', rutaId: 'demo-ruta-2', rutaNombre: 'Centro-Este', zonaNombre: 'Centro-Este', vehiculoId: 'demo-veh-2', vehiculoCodigo: 'U-07', conductorId: 'demo-cond-2', conductorNombre: 'Conductora asignada', estado: 'publicada' },
-  { id: 'demo-asig-3', fecha: 'Mañana', franja: '9:00–11:30', rutaId: 'demo-ruta-1', rutaNombre: 'Mercado', zonaNombre: 'Zona Mercado', vehiculoId: 'demo-veh-1', vehiculoCodigo: 'U-12', conductorId: 'demo-cond-1', conductorNombre: 'Conductor asignado', estado: 'borrador' },
+  { id: 'demo-asig-1', fecha: 'Hoy', franja: '9:00–11:30', rutaId: 'demo-ruta-1', rutaNombre: 'Mercado', zonaNombre: 'Zona Mercado', vehiculoId: 'demo-veh-1', vehiculoCodigo: 'U-12', conductorId: 'demo-cond-1', conductorNombre: 'Conductor asignado', estado: 'publicada', frecuencia: 'laborables', confirmacionConductor: 'confirmada' },
+  { id: 'demo-asig-2', fecha: 'Hoy', franja: '7:00–9:30', rutaId: 'demo-ruta-2', rutaNombre: 'Centro-Este', zonaNombre: 'Centro-Este', vehiculoId: 'demo-veh-2', vehiculoCodigo: 'U-07', conductorId: 'demo-cond-2', conductorNombre: 'Conductora asignada', estado: 'publicada', frecuencia: 'una_vez', confirmacionConductor: 'pendiente' },
+  { id: 'demo-asig-3', fecha: 'Mañana', franja: '9:00–11:30', rutaId: 'demo-ruta-1', rutaNombre: 'Mercado', zonaNombre: 'Zona Mercado', vehiculoId: 'demo-veh-1', vehiculoCodigo: 'U-12', conductorId: 'demo-cond-1', conductorNombre: 'Conductor asignado', estado: 'borrador', frecuencia: 'semanal', diasSemana: [1, 3, 5], confirmacionConductor: 'pendiente' },
 ];
 
 export const flotaDemo: Vehiculo[] = [
@@ -109,9 +142,9 @@ export const incidenciasDemo: Incidencia[] = [
 ];
 
 export const historialDemo: TurnoHistorial[] = [
-  { id: 'demo-turno-1', fecha: 'Hoy', ruta: 'Mercado', zona: 'Zona Mercado', conductor: 'Conductor asignado', unidad: 'U-12', rutaId: 'demo-ruta-1', zonaId: 'demo-zona-mercado', vehiculoId: 'demo-veh-1', conductorId: 'demo-cond-1', estado: 'cerrado', duracion: '2 h 18 min', duracionMin: 138, distanciaKm: 14.6, paradas: 7, tiempoQuietoMin: 34, incidencias: 1 },
-  { id: 'demo-hist-2', fecha: 'Ayer', ruta: 'Centro-Este', zona: 'Centro-Este', conductor: 'Conductora asignada', unidad: 'U-07', rutaId: 'demo-ruta-2', zonaId: 'demo-zona-centro-este', vehiculoId: 'demo-veh-2', conductorId: 'demo-cond-2', estado: 'cerrado', duracion: '2 h 05 min', duracionMin: 125, distanciaKm: 11.2, paradas: 5, tiempoQuietoMin: 21, incidencias: 0 },
-  { id: 'demo-hist-3', fecha: 'Ayer', ruta: 'Ronda Norte', zona: 'Ronda Norte', conductor: 'Conductor asignado', unidad: 'U-09', rutaId: 'demo-ruta-4', zonaId: 'demo-zona-ronda-norte', vehiculoId: 'demo-veh-4', conductorId: 'demo-cond-1', estado: 'cerrado', duracion: '2 h 41 min', duracionMin: 161, distanciaKm: 17.4, paradas: 9, tiempoQuietoMin: 48, incidencias: 2 },
+  { id: 'demo-turno-1', fecha: 'Hoy', ruta: 'Mercado', zona: 'Zona Mercado', conductor: 'Conductor asignado', unidad: 'U-12', franja: '9:00–11:30', rutaId: 'demo-ruta-1', zonaId: 'demo-zona-mercado', vehiculoId: 'demo-veh-1', conductorId: 'demo-cond-1', estado: 'cerrado', duracion: '2 h 18 min', duracionMin: 138, distanciaKm: 14.6, paradas: 7, tiempoQuietoMin: 34, incidencias: 1 },
+  { id: 'demo-hist-2', fecha: 'Ayer', ruta: 'Centro-Este', zona: 'Centro-Este', conductor: 'Conductora asignada', unidad: 'U-07', franja: '7:00–9:30', rutaId: 'demo-ruta-2', zonaId: 'demo-zona-centro-este', vehiculoId: 'demo-veh-2', conductorId: 'demo-cond-2', estado: 'cerrado', duracion: '2 h 05 min', duracionMin: 125, distanciaKm: 11.2, paradas: 5, tiempoQuietoMin: 21, incidencias: 0 },
+  { id: 'demo-hist-3', fecha: 'Ayer', ruta: 'Ronda Norte', zona: 'Ronda Norte', conductor: 'Conductor asignado', unidad: 'U-09', franja: '6:30–9:00', rutaId: 'demo-ruta-4', zonaId: 'demo-zona-ronda-norte', vehiculoId: 'demo-veh-4', conductorId: 'demo-cond-1', estado: 'cerrado', duracion: '2 h 41 min', duracionMin: 161, distanciaKm: 17.4, paradas: 9, tiempoQuietoMin: 48, incidencias: 2 },
 ];
 
 export const paradasAuditoriaDemo: ParadaDetectada[] = [
@@ -159,3 +192,18 @@ export const panelIaDemo: PanelIa = {
   ],
   datosEntrenamiento: 'Datos iniciales de entrenamiento: simulados, marcados como tales. Se reentrena con datos reales del piloto. (demo)',
 };
+
+const isoEnDias = (dias: number): string => {
+  const d = new Date(); d.setDate(d.getDate() + dias);
+  return d.toLocaleDateString('en-CA');
+};
+
+/** Mis asignaciones demo del conductor (hoy + próximos). */
+export const misAsignacionesDemo: MiAsignacion[] = [
+  { asignacionId: 'demo-asig-1', fecha: isoEnDias(0), franja: '9:00-11:30', rutaNombre: 'Mercado', zonaNombre: 'Zona Mercado', vehiculoCodigo: 'U-12', confirmacionConductor: 'confirmada', turnoId: 'demo-turno-1', estadoTurno: 'en_curso',
+    paradas: rutasDemo[0].paradas.map((p) => ({ orden: p.orden, nombre: p.nombre })) },
+  { asignacionId: 'demo-asig-3', fecha: isoEnDias(1), franja: '9:00-11:30', rutaNombre: 'Mercado', zonaNombre: 'Zona Mercado', vehiculoCodigo: 'U-12', confirmacionConductor: 'pendiente', turnoId: 'demo-turno-manana', estadoTurno: 'programado',
+    paradas: rutasDemo[0].paradas.map((p) => ({ orden: p.orden, nombre: p.nombre })) },
+  { asignacionId: 'demo-asig-4', fecha: isoEnDias(3), franja: '7:00-9:30', rutaNombre: 'Centro-Este', zonaNombre: 'Centro-Este', vehiculoCodigo: 'U-07', confirmacionConductor: 'pendiente', turnoId: null, estadoTurno: 'sin_turno',
+    paradas: rutasDemo[1].paradas.map((p) => ({ orden: p.orden, nombre: p.nombre })) },
+];
