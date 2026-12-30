@@ -305,7 +305,7 @@ export function Mapa({ camiones = [], seleccionado, onSeleccionar, paradas = [],
     if (primerTema.current) { primerTema.current = false; return; }
     const m = mapa.current;
     if (!m || sinMapa) return;
-    m.setStyle(tema === 'oscuro' ? ESTILO_OSCURO : ESTILO_CLARO);
+    m.setStyle(tema === 'oscuro' ? ESTILO_OSCURO : ESTILO_CLARO, { diff: false });
     m.once('styledata', () => { if (m.isStyleLoaded()) dibujarLineas(); });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tema]);
