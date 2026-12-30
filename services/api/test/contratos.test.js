@@ -70,6 +70,8 @@ test('seed coherente: varios turnos auditables, flota, asignaciones sin conflict
   assert.ok(activos.length >= 2, `activos ${activos.length}`);
   assert.ok(new Set(a.turnos.map((t) => t.rutaId)).size >= 4, 'rutas distintas');
   for (const turno of a.turnos) {
+    // Los programados (asignación periódica futura) aún no tienen GPS.
+    if (turno.estado === 'programado') continue;
     assert.ok(a.posiciones.some((p) => p.turnoId === turno.id), `posiciones de ${turno.id}`);
   }
   // Coordenadas reales de Huancayo (centro aprox. -12.065, -75.205).
