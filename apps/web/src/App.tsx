@@ -2,14 +2,16 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { API_URL, ApiError, api, mensajeError, suscribirConexion, tokenGuardado, usuarioGuardado } from './api/client';
 import { BannerDemo, Cargando, InterruptorTema, Logo, Marca, type Tema } from './components/ui';
 import {
-  Auditoria, Ciudadania, Flota, Historial, Identidad, Incidencias,
-  Notificaciones, Operacion, PanelIA, Planificacion, Rutas,
+  Auditoria, Ciudadania, Configuracion, Flota, Historial, Identidad,
+  Incidencias, MisAsignaciones, Notificaciones, Operacion, PanelIA,
+  Planificacion, Rutas,
 } from './pages/paginas';
 import type { Usuario } from './types';
 
-type Modulo = 'operacion' | 'planificacion' | 'rutas' | 'flota' | 'incidencias' | 'historial' | 'auditoria' | 'panel-ia' | 'ciudadania' | 'notificaciones' | 'identidad';
+type Modulo = 'operacion' | 'mis-asignaciones' | 'planificacion' | 'rutas' | 'flota' | 'incidencias' | 'historial' | 'auditoria' | 'panel-ia' | 'ciudadania' | 'notificaciones' | 'identidad' | 'configuracion';
 
 const NAV: { id: Modulo; texto: string }[] = [
+  { id: 'mis-asignaciones', texto: 'Mis asignaciones' },
   { id: 'operacion', texto: 'Operación' },
   { id: 'planificacion', texto: 'Planificación' },
   { id: 'rutas', texto: 'Rutas' },
@@ -21,13 +23,20 @@ const NAV: { id: Modulo; texto: string }[] = [
   { id: 'ciudadania', texto: 'Ciudadanía' },
   { id: 'notificaciones', texto: 'Notificaciones' },
   { id: 'identidad', texto: 'Identidad' },
+  { id: 'configuracion', texto: 'Configuración' },
 ];
 
-/** Módulos visibles por rol. admin/planificacion: todo. El backend
- *  además autoriza cada llamada; esto solo ordena la interfaz. */
+/** Módulos visibles por rol. admin: todo, incluida Configuración.
+ *  planificacion: todo el panel operativo, sin Configuración (usa las
+ *  franjas vía GET) ni la vista del conductor. conductor: su pantalla
+ *  principal es «Mis asignaciones». El backend además autoriza cada
+ *  llamada; esto solo ordena la interfaz. */
 function modulosDe(rol: string): Modulo[] {
-  if (rol === 'admin' || rol === 'planificacion') return NAV.map((n) => n.id);
-  if (rol === 'conductor') return ['operacion', 'incidencias', 'notificaciones'];
+  if (rol === 'admin') return NAV.map((n) => n.id).filter((id) => id !== 'mis-asignaciones');
+  if (rol === 'planificacion') {
+    return NAV.map((n) => n.id).filter((id) => id !== 'mis-asignaciones' && id !== 'configuracion');
+  }
+  if (rol === 'conductor') return ['mis-asignaciones', 'operacion', 'incidencias', 'notificaciones'];
   return ['ciudadania', 'incidencias', 'notificaciones']; // vecino y otros
 }
 
@@ -167,7 +176,11 @@ export default function App() {
 
   const permitidos = usuario ? modulosDe(usuario.rol) : [];
   useEffect(() => {
-    if (usuario && !permitidos.includes(modulo)) setModulo(permitidos[0] ?? 'ciudadania');
+    if (!usuario) return;
+    // El conductor aterriza en «Mis asignaciones»; los demás, en el
+    // primer módulo que su rol permite si el actual no le corresponde.
+    if (usuario.rol === 'conductor') setModulo('mis-asignaciones');
+    else if (!permitidos.includes(modulo)) setModulo(permitidos[0] ?? 'ciudadania');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [usuario]);
 
@@ -215,6 +228,7 @@ export default function App() {
             ({navVisible.map((n) => n.texto).join(', ')}). El panel completo es de administración y planificación.
           </p>
         )}
+        {modulo === 'mis-asignaciones' && <MisAsignaciones usuario={usuario} avisar={avisar} />}
         {modulo === 'operacion' && <Operacion usuario={usuario} avisar={avisar} />}
         {modulo === 'planificacion' && <Planificacion avisar={avisar} irRutas={() => setModulo('rutas')} />}
         {modulo === 'rutas' && <Rutas usuario={usuario} avisar={avisar} irPlanificacion={() => setModulo('planificacion')} />}
@@ -226,6 +240,7 @@ export default function App() {
         {modulo === 'ciudadania' && <Ciudadania usuario={usuario} avisar={avisar} />}
         {modulo === 'notificaciones' && <Notificaciones avisar={avisar} />}
         {modulo === 'identidad' && <Identidad />}
+        {modulo === 'configuracion' && <Configuracion avisar={avisar} />}
       </main>
       {aviso && <div className="toast" role="status">{aviso}</div>}
     </div>
