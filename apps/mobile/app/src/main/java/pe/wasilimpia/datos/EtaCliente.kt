@@ -16,7 +16,7 @@ import java.net.URL
  */
 object EtaCliente {
 
-    var urlBase: String = "http://10.0.2.2:8001"
+    var urlBase: String = "https://wasilimpia-eta.onrender.com"
 
     data class Estimacion(val minutos: Double, val motor: String)
 
