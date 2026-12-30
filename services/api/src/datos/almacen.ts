@@ -1,13 +1,15 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { createHash, randomUUID } from 'crypto';
 import { hashClave } from '../auth/seguridad';
-import { fechaLima, hoyLima, sumarDias } from '../comun/fechas';
+import { fechaLima, hoyLima, instanteLima, sumarDias } from '../comun/fechas';
 import { distanciaKm } from '../comun/geo';
+import { configuracionPorDefecto } from '../configuracion/configuracion';
+import { expandirFechas } from '../planificacion/recurrencia';
 import { PersistidorPostgres } from './persistencia';
 import {
-  Asignacion, Aviso, Colecciones, Conductor, Estimacion, Incidencia, Notificacion,
-  Organizacion, Posicion, Publicacion, Ruta, Sede, TipoNotificacion, Turno, Usuario,
-  Vehiculo, Zona,
+  Alerta, Asignacion, Aviso, Colecciones, Conductor, ConfiguracionOrganizacion,
+  Estimacion, Incidencia, Notificacion, Organizacion, Posicion, Publicacion, Ruta,
+  Sede, TipoNotificacion, Turno, Usuario, Vehiculo, Zona,
 } from './tipos';
 
 export type ModoPersistencia = 'memoria' | 'postgres' | 'postgres-sin-conexion';
@@ -25,7 +27,7 @@ export interface EstadoPersistencia {
 const NOMBRES_COLECCIONES: (keyof Colecciones)[] = [
   'organizaciones', 'sedes', 'usuarios', 'zonas', 'rutas', 'vehiculos', 'conductores',
   'turnos', 'posiciones', 'incidencias', 'avisos', 'estimaciones', 'asignaciones',
-  'notificaciones', 'publicaciones',
+  'notificaciones', 'publicaciones', 'configuraciones', 'alertas',
 ];
 
 /**
@@ -55,6 +57,8 @@ export class Almacen implements OnModuleInit, OnModuleDestroy {
   asignaciones: Asignacion[] = [];
   notificaciones: Notificacion[] = [];
   publicaciones: Publicacion[] = [];
+  configuraciones: ConfiguracionOrganizacion[] = [];
+  alertas: Alerta[] = [];
 
   persistencia: EstadoPersistencia = {
     modo: 'memoria',
@@ -90,7 +94,8 @@ export class Almacen implements OnModuleInit, OnModuleDestroy {
       conductores: this.conductores, turnos: this.turnos, posiciones: this.posiciones,
       incidencias: this.incidencias, avisos: this.avisos, estimaciones: this.estimaciones,
       asignaciones: this.asignaciones, notificaciones: this.notificaciones,
-      publicaciones: this.publicaciones,
+      publicaciones: this.publicaciones, configuraciones: this.configuraciones,
+      alertas: this.alertas,
     };
   }
 
@@ -218,6 +223,8 @@ export class Almacen implements OnModuleInit, OnModuleDestroy {
     const sede: Sede = { id: 'sede-central', organizacionId: org.id, nombre: 'Sede Central' };
     this.organizaciones.push(org);
     this.sedes.push(sede);
+    // Configuración por defecto (franjas/umbrales editables por el admin).
+    this.configuraciones.push(configuracionPorDefecto(org.id, org.nombre));
     // Claves solo de demostración local; en producción se crean usuarios reales.
     const claveDemo = hashClave('demo1234');
     this.usuarios.push(
@@ -304,8 +311,8 @@ export class Almacen implements OnModuleInit, OnModuleDestroy {
     // Turnos: dos activos ahora (uno por teléfono, uno por rastreador) y dos
     // cerrados para el historial/auditoría. Tiempos relativos al arranque.
     this.turnos.push(
-      { id: 'turno-demo-1', organizacionId: org.id, rutaId: 'ruta-mercado-v1', vehiculoId: 'veh-u12', conductorId: 'cond-1', estado: 'activo', inicio: haceMin(52), fechaServicio: fechaLima(haceMin(52)), franja: '9:00-11:30', asignacionId: 'asig-demo-1' },
-      { id: 'turno-demo-2', organizacionId: org.id, rutaId: 'ruta-centro-este-v1', vehiculoId: 'veh-u07', conductorId: 'cond-2', estado: 'activo', inicio: haceMin(38), fechaServicio: fechaLima(haceMin(38)), franja: '7:00-9:30', asignacionId: 'asig-demo-2' },
+      { id: 'turno-demo-1', organizacionId: org.id, rutaId: 'ruta-mercado-v1', vehiculoId: 'veh-u12', conductorId: 'cond-1', estado: 'activo', inicio: haceMin(52), fechaServicio: fechaLima(haceMin(52)), franja: '9:00-11:30', asignacionId: 'asig-demo-1', confirmacionConductor: 'confirmada' },
+      { id: 'turno-demo-2', organizacionId: org.id, rutaId: 'ruta-centro-este-v1', vehiculoId: 'veh-u07', conductorId: 'cond-2', estado: 'activo', inicio: haceMin(38), fechaServicio: fechaLima(haceMin(38)), franja: '7:00-9:30', asignacionId: 'asig-demo-2', confirmacionConductor: 'confirmada' },
       { id: 'turno-demo-3', organizacionId: org.id, rutaId: 'ruta-ronda-norte-v1', vehiculoId: 'veh-u21', conductorId: 'cond-3', estado: 'cerrado', inicio: haceMin(60 * 26), fin: haceMin(60 * 24), fechaServicio: fechaLima(haceMin(60 * 26)), franja: '14:00-16:30' },
       { id: 'turno-demo-4', organizacionId: org.id, rutaId: 'ruta-centro-norte-v1', vehiculoId: 'veh-u03', conductorId: 'cond-4', estado: 'cerrado', inicio: haceMin(300), fin: haceMin(180), fechaServicio: fechaLima(haceMin(300)), franja: '11:30-14:00' },
       { id: 'turno-demo-5', organizacionId: org.id, rutaId: 'ruta-centro-este-v1', vehiculoId: 'veh-u07', conductorId: 'cond-2', estado: 'cerrado', inicio: haceMin(60 * 29), fin: haceMin(60 * 27), fechaServicio: fechaLima(haceMin(60 * 29)), franja: '7:00-9:30' },
@@ -318,15 +325,19 @@ export class Almacen implements OnModuleInit, OnModuleDestroy {
       id: `pos-${turnoId}-${i + 1}`, turnoId, lat, lng, velocidadKmh: vel, fuente,
       registradaEn: haceMin(minAtras), recibidaEn: haceMin(minAtras),
     }));
-    // U-12 va del Mercado Central hacia Jr. Cusco; última posición hace 2 min.
+    // U-12 va del Mercado Central hacia Jr. Cusco; última posición hace 2 min
+    // pero desviada ~300 m del trazado (simulado): al consultar operación se
+    // ve la alerta fuera_de_ruta del U-12.
     serie('turno-demo-1', 'telefono', [
       [52, -12.0712, -75.2115, 0], [44, -12.0704, -75.2104, 12], [36, -12.0697, -75.2096, 14],
       [28, -12.0690, -75.2088, 10], [20, -12.0685, -75.2082, 0], [14, -12.0684, -75.2081, 0],
-      [8, -12.0680, -75.2077, 9], [2, -12.0676, -75.2072, 11],
+      [8, -12.0680, -75.2077, 9], [2, -12.0657, -75.2091, 11],
     ]);
+    // U-07 sobre su ruta, pero su última señal fue hace 14 min (simulado):
+    // al consultar operación se ve la alerta sin_senal del U-07.
     serie('turno-demo-2', 'rastreador', [
-      [38, -12.0705, -75.1995, 0], [30, -12.0696, -75.1986, 15], [22, -12.0687, -75.1977, 13],
-      [14, -12.0679, -75.1969, 0], [9, -12.0678, -75.1968, 0], [3, -12.0670, -75.1960, 14],
+      [38, -12.0705, -75.1995, 0], [32, -12.0696, -75.1986, 15], [26, -12.0687, -75.1977, 13],
+      [21, -12.0679, -75.1969, 0], [17, -12.0678, -75.1968, 0], [14, -12.0670, -75.1960, 14],
     ]);
     // Cerrado de ayer con una parada quieta de ~6 minutos (auditoría).
     serie('turno-demo-3', 'telefono', [
@@ -385,18 +396,42 @@ export class Almacen implements OnModuleInit, OnModuleDestroy {
       estimacion(11, 190, 'centro-norte', 8.4, 2.9, 'respaldo', 'turno-demo-4'),
       estimacion(12, 60 * 24, 'ronda-norte', 7.1, -1.5, 'mindspore', 'turno-demo-3'),
     );
-    // Asignaciones: hoy publicadas (ya crearon su turno) y mañana en borrador.
+    // Asignaciones: hoy publicadas (ya crearon su turno), mañana en borrador
+    // y una periódica laborables publicada para Carlos Rojas (confirmación
+    // pendiente, para verla como conductor en mis-asignaciones).
     this.asignaciones.push(
-      { id: 'asig-demo-1', organizacionId: org.id, fecha: hoy, franja: '9:00-11:30', rutaId: 'ruta-mercado-v1', vehiculoId: 'veh-u12', conductorId: 'cond-1', estado: 'publicada', turnoId: 'turno-demo-1', creadaEn: haceMin(180), publicadaEn: haceMin(120) },
-      { id: 'asig-demo-2', organizacionId: org.id, fecha: hoy, franja: '7:00-9:30', rutaId: 'ruta-centro-este-v1', vehiculoId: 'veh-u07', conductorId: 'cond-2', estado: 'publicada', turnoId: 'turno-demo-2', creadaEn: haceMin(200), publicadaEn: haceMin(150) },
-      { id: 'asig-demo-3', organizacionId: org.id, fecha: manana, franja: '14:00-16:30', rutaId: 'ruta-ronda-norte-v1', vehiculoId: 'veh-u21', conductorId: 'cond-3', estado: 'borrador', creadaEn: haceMin(60) },
-      { id: 'asig-demo-4', organizacionId: org.id, fecha: manana, franja: '11:30-14:00', rutaId: 'ruta-centro-norte-v1', vehiculoId: 'veh-u03', conductorId: 'cond-4', estado: 'borrador', creadaEn: haceMin(45) },
+      { id: 'asig-demo-1', organizacionId: org.id, fecha: hoy, franja: '9:00-11:30', rutaId: 'ruta-mercado-v1', vehiculoId: 'veh-u12', conductorId: 'cond-1', estado: 'publicada', turnoId: 'turno-demo-1', creadaEn: haceMin(180), publicadaEn: haceMin(120), frecuencia: 'una_vez', fechaInicio: hoy, confirmacionConductor: 'confirmada', confirmadaEn: haceMin(110) },
+      { id: 'asig-demo-2', organizacionId: org.id, fecha: hoy, franja: '7:00-9:30', rutaId: 'ruta-centro-este-v1', vehiculoId: 'veh-u07', conductorId: 'cond-2', estado: 'publicada', turnoId: 'turno-demo-2', creadaEn: haceMin(200), publicadaEn: haceMin(150), frecuencia: 'una_vez', fechaInicio: hoy, confirmacionConductor: 'confirmada', confirmadaEn: haceMin(140) },
+      { id: 'asig-demo-3', organizacionId: org.id, fecha: manana, franja: '14:00-16:30', rutaId: 'ruta-ronda-norte-v1', vehiculoId: 'veh-u21', conductorId: 'cond-3', estado: 'borrador', creadaEn: haceMin(60), frecuencia: 'una_vez', fechaInicio: manana, confirmacionConductor: 'pendiente' },
+      { id: 'asig-demo-4', organizacionId: org.id, fecha: manana, franja: '11:30-14:00', rutaId: 'ruta-centro-norte-v1', vehiculoId: 'veh-u03', conductorId: 'cond-4', estado: 'borrador', creadaEn: haceMin(45), frecuencia: 'una_vez', fechaInicio: manana, confirmacionConductor: 'pendiente' },
     );
+    const finPeriodica = sumarDias(manana, 13);
+    const fechasPeriodica = expandirFechas(
+      { frecuencia: 'laborables', fechaInicio: manana, fechaFin: finPeriodica },
+      hoy, this.configuraciones[0].diasServicio,
+    );
+    const turnosPeriodica = fechasPeriodica.map((fecha, i): Turno => ({
+      id: `turno-demo-periodico-${i + 1}`, organizacionId: org.id,
+      rutaId: 'ruta-ronda-norte-v1', vehiculoId: 'veh-u12', conductorId: 'cond-1',
+      estado: 'programado', inicio: instanteLima(fecha, 14 * 60),
+      fechaServicio: fecha, franja: '14:00-16:30',
+      asignacionId: 'asig-demo-periodica', confirmacionConductor: 'pendiente',
+    }));
+    this.turnos.push(...turnosPeriodica);
+    this.asignaciones.push({
+      id: 'asig-demo-periodica', organizacionId: org.id, fecha: manana, franja: '14:00-16:30',
+      rutaId: 'ruta-ronda-norte-v1', vehiculoId: 'veh-u12', conductorId: 'cond-1',
+      estado: 'publicada', turnoId: turnosPeriodica[0]?.id,
+      creadaEn: haceMin(90), publicadaEn: haceMin(80),
+      frecuencia: 'laborables', fechaInicio: manana, fechaFin: finPeriodica,
+      confirmacionConductor: 'pendiente',
+    });
     this.notificaciones.push(
       { id: 'notif-demo-1', organizacionId: org.id, audiencia: 'operacion', titulo: 'Incidencia abierta en Zona Mercado', mensaje: 'Contenedor de Jr. Cusco lleno, se necesita apoyo (simulado).', tipo: 'incidencia', creadaEn: haceMin(40), leida: false },
       { id: 'notif-demo-2', organizacionId: org.id, audiencia: 'operacion', titulo: 'Aviso de cercanía enviado', mensaje: 'Se avisó a la vecina demo que el U-12 llega en unos 4 minutos (simulado).', tipo: 'aviso', creadaEn: haceMin(10), leida: false },
       { id: 'notif-demo-3', organizacionId: org.id, audiencia: 'operacion', titulo: 'Turno cerrado en Centro-Norte', mensaje: 'El U-03 cerró su turno de la franja 11:30-14:00 (simulado).', tipo: 'turno', creadaEn: haceMin(180), leida: true },
       { id: 'notif-demo-4', organizacionId: org.id, audiencia: 'operacion', titulo: 'Planificación de mañana en borrador', mensaje: 'Hay 2 asignaciones de mañana sin publicar (simulado).', tipo: 'planificacion', creadaEn: haceMin(45), leida: false },
+      { id: 'notif-demo-5', organizacionId: org.id, usuarioId: 'usr-conductor', audiencia: 'usuario', titulo: 'Nueva asignación', mensaje: 'Tienes una nueva asignación en Ruta Ronda Norte (Ronda Norte), franja 14:00-16:30, días laborables. Confírmala en la app. (simulado)', tipo: 'planificacion', creadaEn: haceMin(80), leida: false },
     );
     this.publicaciones.push(
       { id: 'pub-demo-1', organizacionId: org.id, zonaId: 'zona-mercado', titulo: 'Horario de recojo Zona Mercado', mensaje: 'Saca tu basura antes de las 9:00 a. m.; el camión pasa entre 9:00 y 11:30. (simulado)', creadaEn: haceMin(240), autor: 'Sofía Planificación', autorId: 'usr-plan' },

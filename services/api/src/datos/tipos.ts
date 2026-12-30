@@ -4,7 +4,11 @@ export type FuentePosicion = 'telefono' | 'rastreador';
 export type EstadoTurno = 'programado' | 'activo' | 'pausado' | 'cerrado';
 export type EstadoIncidencia = 'abierta' | 'en_revision' | 'resuelta' | 'reabierta';
 export type EstadoAsignacion = 'borrador' | 'publicada';
-export type TipoNotificacion = 'incidencia' | 'aviso' | 'turno' | 'planificacion' | 'sistema';
+export type FrecuenciaAsignacion = 'una_vez' | 'diaria' | 'semanal' | 'laborables';
+export type ConfirmacionConductor = 'pendiente' | 'confirmada' | 'rechazada';
+export type TipoNotificacion = 'incidencia' | 'aviso' | 'turno' | 'planificacion' | 'sistema' | 'alerta';
+export type TipoAlerta = 'fuera_de_ruta' | 'sin_senal' | 'tiempo_quieto' | 'velocidad_excesiva';
+export type EstadoAlerta = 'activa' | 'reconocida' | 'resuelta';
 
 export interface Organizacion { id: string; nombre: string; ruc?: string; activa: boolean; }
 export interface Sede { id: string; organizacionId: string; nombre: string; direccion?: string; }
@@ -38,6 +42,8 @@ export interface Turno {
   /** Franja de la asignación que lo creó (o de la zona); se usa en conflictos. */
   franja?: string;
   asignacionId?: string;
+  /** Confirmación heredada de su asignación (la actualiza el conductor). */
+  confirmacionConductor?: ConfirmacionConductor;
 }
 export interface Posicion {
   id: string; turnoId: string; lat: number; lng: number; velocidadKmh: number;
@@ -62,11 +68,23 @@ export interface Estimacion {
 export interface ParadaDetectada {
   inicio: string; fin: string; duracionS: number; lat: number; lng: number; muestras: number;
 }
-/** Asignación de planificación: ruta publicada + conductor + vehículo en fecha/franja. */
+/**
+ * Asignación de planificación: ruta publicada + conductor + vehículo en
+ * fecha/franja, una vez o periódica. Sin frecuencia (datos viejos) = una_vez
+ * en su fecha. fecha = fechaInicio (compatibilidad). Sin fechaFin, la
+ * periódica genera turnos en un horizonte de 30 días.
+ */
 export interface Asignacion {
   id: string; organizacionId: string; fecha: string; franja: string;
   rutaId: string; vehiculoId: string; conductorId: string;
   estado: EstadoAsignacion; turnoId?: string; creadaEn: string; publicadaEn?: string;
+  frecuencia?: FrecuenciaAsignacion;
+  /** Solo semanal: 1=lunes .. 7=domingo. */
+  diasSemana?: number[];
+  fechaInicio?: string; fechaFin?: string;
+  confirmacionConductor?: ConfirmacionConductor; confirmadaEn?: string;
+  /** Última fecha (YYYY-MM-DD) en que se envió el recordatorio al conductor. */
+  ultimoRecordatorioFecha?: string;
 }
 export interface Notificacion {
   id: string; organizacionId: string;
@@ -79,10 +97,46 @@ export interface Publicacion {
   creadaEn: string; autor: string; autorId: string;
 }
 
+/** Franja horaria de servicio configurable; etiqueta calza con datos viejos ('9:00-11:30'). */
+export interface FranjaConfig {
+  id: string; nombre: string;
+  /** 'HH:MM' 24 h con cero inicial (ej. '07:00'). */
+  horaInicio: string; horaFin: string; activa: boolean;
+  /** `${horaInicio}-${horaFin}` sin cero inicial en la hora (ej. '7:00-9:30'). */
+  etiqueta: string;
+}
+/** Todo lo asignable de la organización: horarios, días y umbrales de alerta/aviso. */
+export interface ConfiguracionOrganizacion {
+  organizacionId: string; nombreOrganizacion: string;
+  zonaHoraria: string;
+  /** 1=lunes .. 7=domingo. */
+  diasServicio: number[];
+  franjas: FranjaConfig[];
+  avisoCercaniaMinutos: number; avisoCercaniaRadioM: number;
+  tiempoQuietoAlertaMin: number; desvioRutaAlertaM: number;
+  sinSenalAlertaMin: number; velocidadMaximaKmh: number;
+  /** Minutos antes de la franja en que se recuerda el turno al conductor. */
+  recordatorioConductorMin: number;
+  actualizadaEn: string;
+}
+/** Alerta operativa para admin/planificación (camión fuera de ruta, sin señal, etc.). */
+export interface Alerta {
+  id: string; organizacionId: string; turnoId: string; vehiculoId: string;
+  vehiculoCodigo: string; conductorNombre: string; zonaNombre: string;
+  rutaNombre: string; franja: string;
+  tipo: TipoAlerta; estado: EstadoAlerta;
+  /** Texto medible para el admin (qué pasó y contra qué umbral). */
+  detalle: string; valorMedido: number; umbral: number; unidad: string;
+  creadaEn: string; actualizadaEn: string;
+  reconocidaEn?: string; resueltaEn?: string;
+  resolucion?: 'automatica' | 'admin';
+}
+
 /** Todas las colecciones que el almacén carga/persiste como una unidad. */
 export interface Colecciones {
   organizaciones: Organizacion[]; sedes: Sede[]; usuarios: Usuario[]; zonas: Zona[];
   rutas: Ruta[]; vehiculos: Vehiculo[]; conductores: Conductor[]; turnos: Turno[];
   posiciones: Posicion[]; incidencias: Incidencia[]; avisos: Aviso[]; estimaciones: Estimacion[];
   asignaciones: Asignacion[]; notificaciones: Notificacion[]; publicaciones: Publicacion[];
+  configuraciones: ConfiguracionOrganizacion[]; alertas: Alerta[];
 }
