@@ -18,6 +18,7 @@ val VerdeMenta = Color(0xFF3DDC97)
 val Blanco = Color(0xFFEEF4F1)
 val TextoSuave = Color(0xFFA7BCB2)
 val AmbarAviso = Color(0xFFF5B84C)
+val RojoAlerta = Color(0xFFF26D6D)
 val Linea = Color(0xFF22364F)
 
 // Tipografía de marca: Unbounded en títulos, Poppins en texto.

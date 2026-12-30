@@ -176,9 +176,10 @@ fun TarjetaEta() {
 }
 
 @Composable
-fun BotonPrincipal(texto: String, alPulsar: () -> Unit = {}) {
+fun BotonPrincipal(texto: String, habilitado: Boolean = true, alPulsar: () -> Unit = {}) {
     Button(
         onClick = alPulsar,
+        enabled = habilitado,
         modifier = Modifier.fillMaxWidth().height(52.dp),
         shape = RoundedCornerShape(14.dp),
         colors = ButtonDefaults.buttonColors(
@@ -257,9 +258,17 @@ fun PantallaAvisoCercania() {
     }
 }
 
-/** Pantalla conductor: turno activo compartiendo ubicación (diseño 03). */
+/**
+ * Pantalla conductor: turno activo compartiendo ubicación (diseño 03).
+ * Se llega aquí desde «Mis asignaciones» al iniciar el turno; [alVolver]
+ * regresa a esa lista. Sin argumentos muestra la historia de demo.
+ */
 @Composable
-fun PantallaConductor() {
+fun PantallaConductor(
+    rutaNombre: String = "Mercado",
+    paradasTexto: String = "12 / 18",
+    alVolver: (() -> Unit)? = null,
+) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -268,6 +277,11 @@ fun PantallaConductor() {
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
         EncabezadoMarca("Conductor · Turno activo")
+        if (alVolver != null) {
+            TextButton(onClick = alVolver) {
+                Text("← Mis asignaciones", color = VerdeMenta, fontWeight = FontWeight.SemiBold)
+            }
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -288,8 +302,8 @@ fun PantallaConductor() {
         }
         MapaPlaceholder(Modifier.fillMaxWidth().height(320.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            DatoTurno("RUTA", "Mercado", Modifier.weight(1f))
-            DatoTurno("PARADAS", "12 / 18", Modifier.weight(1f))
+            DatoTurno("RUTA", rutaNombre, Modifier.weight(1f))
+            DatoTurno("PARADAS", paradasTexto, Modifier.weight(1f))
         }
         BotonPrincipal("Reportar incidencia")
         TextButton(onClick = {}, modifier = Modifier.align(Alignment.CenterHorizontally)) {
