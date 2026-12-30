@@ -14,8 +14,8 @@ import type { Camion, ParadaDetectada, ParadaRuta } from '../types';
  * Trayectos como líneas GeoJSON; paradas y casa del vecino como marcadores.
  */
 export const CENTRO_ZONA_MERCADO: [number, number] = [-75.205, -12.065]; // [lng, lat]
-export const ESTILO_CLARO = 'https://tiles.openfreemap.org/styles/positron';
-export const ESTILO_OSCURO = 'https://tiles.openfreemap.org/styles/dark';
+export const ESTILO_CLARO = 'https://tiles.openfreemap.org/styles/liberty';
+export const ESTILO_OSCURO = 'https://tiles.openfreemap.org/styles/fiord';
 
 const colorEstado: Record<Camion['estado'], string> = {
   'en-ruta': '#3DDC97',   // activo: verde menta de marca
@@ -278,8 +278,8 @@ export function Mapa({ camiones = [], seleccionado, onSeleccionar, paradas = [],
     mapa.current = m;
     m.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right');
     m.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-left');
-    m.on('load', () => { cargado = true; dibujarLineas(); dibujarMarcadores(); });
-    m.on('styledata', () => { if (cargado) dibujarLineas(); });
+    m.on('load', () => { cargado = true; m.resize(); dibujarLineas(); dibujarMarcadores(); });
+    
     m.on('error', () => {
       if (cargado) return;
       if (!intentoOsm) {
@@ -306,7 +306,7 @@ export function Mapa({ camiones = [], seleccionado, onSeleccionar, paradas = [],
     const m = mapa.current;
     if (!m || sinMapa) return;
     m.setStyle(tema === 'oscuro' ? ESTILO_OSCURO : ESTILO_CLARO);
-    m.once('styledata', () => dibujarLineas());
+    m.once('styledata', () => { if (m.isStyleLoaded()) dibujarLineas(); });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tema]);
 
