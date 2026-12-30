@@ -72,6 +72,32 @@ export function BannerDemo() {
   );
 }
 
+/**
+ * Insignia «Huawei · MindSpore»: símbolo de pétalos rojo dibujado en
+ * SVG propio (ocho pétalos en abanico, sin deformar la marca) + texto.
+ * Solo indica la tecnología del modelo; no afirma alianza oficial.
+ */
+export function InsigniaHuawei({ compacta = false }: { compacta?: boolean }) {
+  const petalos = [-63, -45, -27, -9, 9, 27, 45, 63];
+  return (
+    <span className={`insignia-huawei ${compacta ? 'compacta' : ''}`}
+      role="img" aria-label="Huawei · MindSpore"
+      title="Modelo de llegada estimada con MindSpore, tecnología Huawei">
+      <svg width={compacta ? 26 : 34} height={compacta ? 18 : 23} viewBox="0 0 48 32" aria-hidden="true">
+        {petalos.map((angulo) => (
+          <path key={angulo} d="M24 30 C21.5 21 21.5 10 24 2 C26.5 10 26.5 21 24 30 Z"
+            fill="#CF0A2C" transform={`rotate(${angulo} 24 30)`} />
+        ))}
+      </svg>
+      <span className="insignia-huawei-texto">
+        <strong>Huawei</strong>
+        <span aria-hidden="true">·</span>
+        <span>MindSpore</span>
+      </span>
+    </span>
+  );
+}
+
 export type Tema = 'oscuro' | 'claro';
 
 /** Interruptor claro/oscuro de la barra superior. */
