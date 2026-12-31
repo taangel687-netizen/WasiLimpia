@@ -48,4 +48,8 @@ dependencies {
     // Mapa real con OpenStreetMap (gratis, sin clave de API). Los tiles
     // MAPNIK se descargan por internet; ver ui/MapaReal.kt.
     implementation("org.osmdroid:osmdroid-android:6.1.18")
+    // Tests unitarios JVM (src/test): JUnit y org.json real, porque el
+    // org.json del android.jar es un stub que lanza en la JVM.
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }
