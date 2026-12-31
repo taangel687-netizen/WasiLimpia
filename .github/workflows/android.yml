@@ -5,6 +5,10 @@ on:
     paths:
       - 'apps/mobile/**'
       - '.github/workflows/android.yml'
+  pull_request:
+    paths:
+      - 'apps/mobile/**'
+      - '.github/workflows/android.yml'
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -17,6 +21,14 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      # Tests unitarios JVM (lógica pura de tareas/configuración) primero:
+      # si fallan, no tiene sentido compilar el APK.
+      - name: Tests unitarios
+        working-directory: apps/mobile
+        run: gradle testDebugUnitTest --no-daemon
+      - name: Lint
+        working-directory: apps/mobile
+        run: gradle lintDebug --no-daemon
       - name: Compilar APK debug
         working-directory: apps/mobile
         run: gradle assembleDebug --no-daemon
@@ -24,3 +36,13 @@ jobs:
         with:
           name: wasilimpia-apk
           path: apps/mobile/app/build/outputs/apk/debug/*.apk
+      # Reportes aunque falle un paso, para ver qué test/lint cayó.
+      - name: Subir reportes de tests y lint
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: wasilimpia-reportes
+          path: |
+            apps/mobile/app/build/reports/tests/
+            apps/mobile/app/build/reports/lint-results-debug.html
+          if-no-files-found: ignore
