@@ -117,6 +117,8 @@ export interface ConfiguracionOrganizacion {
   sinSenalAlertaMin: number; velocidadMaximaKmh: number;
   /** Minutos antes de la franja en que se recuerda el turno al conductor. */
   recordatorioConductorMin: number;
+  /** Radio (m) a la ruta/parada publicada dentro del cual una casa queda asignada a esa zona. */
+  coberturaZonaRadioM: number;
   actualizadaEn: string;
 }
 /** Alerta operativa para admin/planificación (camión fuera de ruta, sin señal, etc.). */
