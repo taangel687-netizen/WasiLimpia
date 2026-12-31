@@ -41,6 +41,7 @@ export function configuracionPorDefecto(
     sinSenalAlertaMin: 10,
     velocidadMaximaKmh: 60,
     recordatorioConductorMin: 60,
+    coberturaZonaRadioM: 1000,
     actualizadaEn: new Date().toISOString(),
   };
 }
@@ -171,6 +172,9 @@ export function validarConfiguracion(
     salida.recordatorioConductorMin = umbral(
       d.recordatorioConductorMin, 'recordatorioConductorMin', 1440, 'minutos',
     );
+  }
+  if (d.coberturaZonaRadioM !== undefined) {
+    salida.coberturaZonaRadioM = umbral(d.coberturaZonaRadioM, 'coberturaZonaRadioM', 20000, 'metros');
   }
   return salida;
 }

@@ -45,6 +45,7 @@ export class ConfiguracionService {
       ...config,
       // Estado guardado antes de que existiera el campo: valor por defecto.
       recordatorioConductorMin: config.recordatorioConductorMin ?? 60,
+      coberturaZonaRadioM: config.coberturaZonaRadioM ?? 1000,
       nombreOrganizacion: org?.nombre ?? config.nombreOrganizacion,
       diasServicio: [...config.diasServicio],
       franjas: config.franjas.map((f) => ({ ...f, etiqueta: etiquetaFranja(f.horaInicio, f.horaFin) })),
