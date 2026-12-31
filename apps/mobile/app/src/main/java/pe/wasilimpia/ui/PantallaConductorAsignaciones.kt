@@ -58,7 +58,7 @@ import java.util.Locale
  * salga al conductor sin que tenga que cerrar y abrir la app.
  */
 @Composable
-fun PantallaMisAsignaciones() {
+fun PantallaMisAsignaciones(alCambiarSesion: (() -> Unit)? = null) {
     val contexto = LocalContext.current
     val alcance = rememberCoroutineScope()
 
@@ -91,6 +91,7 @@ fun PantallaMisAsignaciones() {
                 usuario = null
                 asignaciones = null
                 error = e.message
+                alCambiarSesion?.invoke()
             } else if (!silencioso) {
                 error = e.message
             }
@@ -143,7 +144,10 @@ fun PantallaMisAsignaciones() {
     val abierto = turnoAbierto
     if (abierto != null) {
         PantallaConductor(
+            turnoId = abierto.turnoId,
             rutaNombre = abierto.rutaNombre,
+            vehiculoCodigo = abierto.vehiculoCodigo,
+            paradas = abierto.paradas,
             paradasTexto = "0 / ${abierto.paradas.size}",
             alVolver = {
                 turnoAbierto = null
@@ -155,7 +159,7 @@ fun PantallaMisAsignaciones() {
 
     if (!sesionRestaurada) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(color = VerdeMenta)
+            CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
         }
         return
     }
@@ -167,6 +171,7 @@ fun PantallaMisAsignaciones() {
             alIngresar = { nuevo ->
                 usuario = nuevo
                 error = null
+                alCambiarSesion?.invoke()
                 alcance.launch { cargar() }
             },
         )
@@ -190,11 +195,11 @@ fun PantallaMisAsignaciones() {
                 Text(
                     actual.nombre.ifBlank { actual.correo },
                     style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.SemiBold, color = Blanco,
+                    fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
                     actual.correo,
-                    style = MaterialTheme.typography.bodyMedium, color = TextoSuave,
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             TextButton(onClick = {
@@ -203,8 +208,9 @@ fun PantallaMisAsignaciones() {
                 asignaciones = null
                 notificaciones = emptyList()
                 error = null
+                alCambiarSesion?.invoke()
             }) {
-                Text("Cerrar sesión", color = AmbarAviso, fontWeight = FontWeight.SemiBold)
+                Text("Cerrar sesión", color = MaterialTheme.colorScheme.tertiary, fontWeight = FontWeight.SemiBold)
             }
         }
 
@@ -216,12 +222,12 @@ fun PantallaMisAsignaciones() {
         ) {
             Text(
                 if (cargando) "Actualizando…" else "Actualizar asignaciones",
-                color = VerdeMenta, fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold,
             )
         }
         Text(
             "Se actualiza sola cada minuto. Servidor: ${ApiCliente.urlBase}",
-            style = MaterialTheme.typography.bodyMedium, color = TextoSuave,
+            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
         error?.let { mensaje ->
@@ -236,12 +242,12 @@ fun PantallaMisAsignaciones() {
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    CircularProgressIndicator(color = VerdeMenta)
+                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                     Text(
                         "Consultando tus asignaciones… Si el servidor estaba " +
                             "dormido (plan gratis), despertar puede tardar cerca " +
                             "de un minuto.",
-                        style = MaterialTheme.typography.bodyMedium, color = TextoSuave,
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
@@ -283,7 +289,7 @@ fun PantallaMisAsignaciones() {
         if (notificaciones.isNotEmpty()) {
             Text(
                 "Avisos",
-                style = MaterialTheme.typography.titleLarge, color = Blanco,
+                style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface,
             )
             notificaciones.forEach { aviso -> TarjetaNotificacion(aviso) }
         }
@@ -299,7 +305,7 @@ private fun SeccionAsignaciones(
     alAbrirTurno: (ApiCliente.AsignacionConductor) -> Unit,
 ) {
     if (lista.isEmpty()) return
-    Text(titulo, style = MaterialTheme.typography.titleLarge, color = Blanco)
+    Text(titulo, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
     lista.forEach { asignacion ->
         TarjetaAsignacion(
             asignacion = asignacion,
@@ -344,8 +350,8 @@ private fun TarjetaAsignacion(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))
-            .background(AzulSuperficie)
-            .border(1.dp, Linea, RoundedCornerShape(18.dp))
+            .background(MaterialTheme.colorScheme.surface)
+            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -356,18 +362,18 @@ private fun TarjetaAsignacion(
             Column(Modifier.weight(1f)) {
                 Text(
                     asignacion.rutaNombre,
-                    style = MaterialTheme.typography.titleLarge, color = Blanco,
+                    style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
                     listOf(asignacion.zonaNombre, asignacion.vehiculoCodigo)
                         .filter { it.isNotBlank() }.joinToString(" · "),
-                    style = MaterialTheme.typography.bodyMedium, color = TextoSuave,
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             when (asignacion.confirmacionConductor) {
-                "confirmada" -> ChipEnVivo("CONFIRMADA", VerdeMenta)
-                "rechazada" -> ChipEnVivo("RECHAZADA", RojoAlerta)
-                else -> ChipEnVivo("POR CONFIRMAR", AmbarAviso)
+                "confirmada" -> ChipEnVivo("CONFIRMADA", MaterialTheme.colorScheme.primary)
+                "rechazada" -> ChipEnVivo("RECHAZADA", MaterialTheme.colorScheme.error)
+                else -> ChipEnVivo("POR CONFIRMAR", MaterialTheme.colorScheme.tertiary)
             }
         }
 
@@ -375,36 +381,36 @@ private fun TarjetaAsignacion(
             "${fechaLegible(asignacion.fecha)}" +
                 if (asignacion.franja.isNotBlank()) " · ${asignacion.franja}" else "",
             style = MaterialTheme.typography.bodyLarge,
-            fontWeight = FontWeight.SemiBold, color = Blanco,
+            fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface,
         )
         if (asignacion.estadoTurno != null) {
             Text(
                 "Turno: ${estadoTurnoLegible(estadoTurno)}",
-                style = MaterialTheme.typography.bodyMedium, color = TextoSuave,
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
 
         if (asignacion.paradas.isNotEmpty()) {
             Text(
                 "PARADAS (${asignacion.paradas.size})",
-                style = MaterialTheme.typography.labelSmall, color = TextoSuave,
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             asignacion.paradas.forEach { parada ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
                         modifier = Modifier.size(24.dp).clip(CircleShape)
-                            .background(AzulTarjeta),
+                            .background(MaterialTheme.colorScheme.surfaceVariant),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
                             "${parada.orden}",
-                            style = MaterialTheme.typography.labelSmall, color = VerdeMenta,
+                            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary,
                         )
                     }
                     Spacer(Modifier.size(10.dp))
                     Text(
                         parada.nombre,
-                        style = MaterialTheme.typography.bodyMedium, color = Blanco,
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface,
                     )
                 }
             }
@@ -413,7 +419,7 @@ private fun TarjetaAsignacion(
         when {
             asignacion.confirmacionConductor == "rechazada" -> Text(
                 "Rechazaste esta asignación. Si fue un error, avisa a planificación.",
-                style = MaterialTheme.typography.bodyMedium, color = TextoSuave,
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             turnoActivo -> BotonPrincipal(
                 "Turno activo · compartir ubicación", habilitado = !ocupado,
@@ -427,7 +433,7 @@ private fun TarjetaAsignacion(
                 ) { alIniciarTurno() }
             asignacion.confirmacionConductor == "confirmada" -> Text(
                 "Confirmada. El turno se habilitará cuando planificación lo publique.",
-                style = MaterialTheme.typography.bodyMedium, color = TextoSuave,
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             else -> Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Button(
@@ -436,7 +442,7 @@ private fun TarjetaAsignacion(
                     modifier = Modifier.weight(1f).height(50.dp),
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = VerdeMenta, contentColor = AzulMarino,
+                        containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary,
                     ),
                 ) {
                     Text(
@@ -454,7 +460,7 @@ private fun TarjetaAsignacion(
                     Text(
                         if (accionEnCurso == "rechazar-${asignacion.asignacionId}")
                             "Rechazando…" else "Rechazar",
-                        color = RojoAlerta, fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.SemiBold,
                     )
                 }
             }
@@ -468,15 +474,15 @@ private fun TarjetaNotificacion(aviso: ApiCliente.Notificacion) {
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .background(AzulSuperficie)
-            .border(1.dp, Linea, RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.surface)
+            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp))
             .padding(16.dp),
         verticalAlignment = Alignment.Top,
     ) {
         if (!aviso.leida) {
             Box(
                 Modifier.padding(top = 6.dp).size(10.dp).clip(CircleShape)
-                    .background(VerdeMenta),
+                    .background(MaterialTheme.colorScheme.primary),
             )
             Spacer(Modifier.size(12.dp))
         }
@@ -484,18 +490,18 @@ private fun TarjetaNotificacion(aviso: ApiCliente.Notificacion) {
             Text(
                 aviso.titulo,
                 style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.SemiBold, color = Blanco,
+                fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface,
             )
             if (aviso.mensaje.isNotBlank()) {
                 Text(
                     aviso.mensaje,
-                    style = MaterialTheme.typography.bodyMedium, color = TextoSuave,
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             if (aviso.creadaEn.isNotBlank()) {
                 Text(
                     fechaHoraLegible(aviso.creadaEn),
-                    style = MaterialTheme.typography.labelSmall, color = TextoSuave,
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
@@ -508,14 +514,14 @@ private fun TarjetaError(mensaje: String, alReintentar: () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .background(AzulSuperficie)
-            .border(1.dp, AmbarAviso, RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.surface)
+            .border(1.dp, MaterialTheme.colorScheme.tertiary, RoundedCornerShape(16.dp))
             .padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text(
             mensaje,
-            style = MaterialTheme.typography.bodyLarge, color = Blanco,
+            style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface,
         )
         BotonPrincipal("Reintentar") { alReintentar() }
     }
@@ -527,14 +533,14 @@ private fun TarjetaSimple(titulo: String, detalle: String) {
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .background(AzulSuperficie)
-            .border(1.dp, Linea, RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.surface)
+            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp))
             .padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Text(titulo, style = MaterialTheme.typography.bodyLarge,
-            fontWeight = FontWeight.SemiBold, color = Blanco)
-        Text(detalle, style = MaterialTheme.typography.bodyMedium, color = TextoSuave)
+            fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+        Text(detalle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -593,7 +599,7 @@ private fun FormularioIngresoConductor(
         EncabezadoMarca("Conductor · Ingreso")
         Text(
             "Ingresa para ver tus asignaciones, confirmarlas e iniciar tu turno.",
-            style = MaterialTheme.typography.bodyLarge, color = TextoSuave,
+            style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
         CampoTexto(
@@ -627,12 +633,12 @@ private fun FormularioIngresoConductor(
         ) {
             Text(
                 "Entrar como conductor demo",
-                color = VerdeMenta, fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold,
             )
         }
         Text(
             "Demo: conductor@wasilimpia.local / demo1234",
-            style = MaterialTheme.typography.bodyMedium, color = TextoSuave,
+            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.align(Alignment.CenterHorizontally),
         )
 
@@ -643,7 +649,7 @@ private fun FormularioIngresoConductor(
         Spacer(Modifier.height(8.dp))
         Text(
             "SERVIDOR",
-            style = MaterialTheme.typography.labelSmall, color = TextoSuave,
+            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         CampoTexto(
             etiqueta = "Dirección de la API",
@@ -655,7 +661,7 @@ private fun FormularioIngresoConductor(
             "Por defecto: ${ApiCliente.URL_BASE_POR_DEFECTO}. Cámbiala solo si " +
                 "la API corre en otra dirección (p. ej. http://10.0.2.2:3000 en " +
                 "el emulador contra tu PC). Se guarda en el celular.",
-            style = MaterialTheme.typography.bodyMedium, color = TextoSuave,
+            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }
@@ -680,13 +686,13 @@ private fun CampoTexto(
             imeAction = ImeAction.Next,
         ),
         colors = OutlinedTextFieldDefaults.colors(
-            focusedBorderColor = VerdeMenta,
-            unfocusedBorderColor = Linea,
-            focusedTextColor = Blanco,
-            unfocusedTextColor = Blanco,
-            cursorColor = VerdeMenta,
-            focusedLabelColor = VerdeMenta,
-            unfocusedLabelColor = TextoSuave,
+            focusedBorderColor = MaterialTheme.colorScheme.primary,
+            unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+            focusedTextColor = MaterialTheme.colorScheme.onSurface,
+            unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+            cursorColor = MaterialTheme.colorScheme.primary,
+            focusedLabelColor = MaterialTheme.colorScheme.primary,
+            unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
         ),
         modifier = Modifier.fillMaxWidth(),
     )
