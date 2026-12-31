@@ -1,7 +1,10 @@
 # App Android de WasiLimpia (Kotlin + Jetpack Compose)
 
-Tres pestañas: **Servicio** (vecino: mapa + llegada estimada por IA),
-**Conductor** (ingreso real + «Mis asignaciones») y **Avisos** (cercanía).
+Mapa real OpenStreetMap (osmdroid, gratis sin clave) en vecino, avisos y
+conductor; datos en vivo contra la API pública y GPS real del celular
+durante el turno. Navegación por rol: vecino (Servicio/Avisos), conductor
+(Mis asignaciones/Turno), sin sesión (Servicio/Conductor/Avisos).
+Tema claro fondo blanco predeterminado y oscuro azul marino según sistema.
 
 ## Flujo del conductor
 
@@ -66,7 +69,9 @@ conductor recibe un aviso claro en vez de una lista vacía.
 | Archivo | Qué es |
 |---|---|
 | `MainActivity.kt` | Pestañas Servicio / Conductor / Avisos |
-| `ui/Pantallas.kt` | Vecino, aviso de cercanía y turno activo del conductor |
+| `ui/Pantallas.kt` | Vecino en vivo, avisos reales y turno del conductor con GPS |
+| `ui/MapaReal.kt` | Mapa real osmdroid/OpenStreetMap: camiones, casa, paradas, ruta y trayecto |
+| `ubicacion/ServicioUbicacion.kt` | Servicio en primer plano: GPS del conductor a la API cada ~8 s |
 | `ui/PantallaConductorAsignaciones.kt` | Ingreso + Mis asignaciones + avisos |
 | `ui/Tema.kt` | Colores y tipografía de marca |
 | `datos/ApiCliente.kt` | Cliente de la API + sesión guardada en el celular |
@@ -76,9 +81,7 @@ conductor recibe un aviso claro en vez de una lista vacía.
 
 - El **APK se exporta en Android Studio** (aquí no se compiló); abrir esta
   carpeta como proyecto y correr en emulador o celular.
-- La pantalla de turno activo aún **no envía GPS real**: es la vista de
-  compartir ubicación; falta el servicio en primer plano que publique la
-  posición durante el turno (TODO ya anotado en `Pantallas.kt`).
+- La compilación del APK se hace en GitHub Actions; aquí no se compiló.
 - El token se guarda en SharedPreferences simple (demo). Antes de un
   piloto real, moverlo a almacenamiento cifrado.
 - Tipografía de marca (Unbounded/Poppins): faltan los `.ttf` en
