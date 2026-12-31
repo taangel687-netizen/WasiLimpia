@@ -1,7 +1,11 @@
 package pe.wasilimpia.datos
 
 import android.content.Context
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -11,6 +15,10 @@ import java.net.SocketTimeoutException
 import java.net.URL
 import java.net.URLEncoder
 import java.net.UnknownHostException
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 
 /**
  * Cliente de la API pública de WasiLimpia (services/api).
@@ -23,6 +31,17 @@ import java.net.UnknownHostException
  *  - POST /conductor/asignaciones/:id/confirmar | /rechazar
  *  - POST /conductor/turnos/:id/iniciar
  *  - GET  /notificaciones (Bearer)
+ *
+ * Contrato usado (mapa en vivo, vecino y GPS del conductor):
+ *  - GET  /auth/yo -> usuario con casa{lat,lng,direccion,zonaId} si es vecino
+ *  - GET  /turnos + /rutas + /zonas + /flota/vehiculos + /flota/conductores
+ *         + /turnos/:id/posiciones (se componen en [turnosEnVivo])
+ *  - POST /eta/estimar {turnoId} -> {minutos, distanciaKm, motor, mensaje}
+ *  - POST /avisos/evaluar {turnoId} -> {avisoCreado, estimacion, aviso?}
+ *  - GET  /avisos/vecino/:id
+ *  - POST /turnos/:id/posiciones {lat,lng,velocidadKmh,rumbo?,precisionM?,
+ *         fuente:"telefono",registradaEn} (GPS del celular, tiempos cortos)
+ *  - POST /turnos/:id/cerrar | /pausar | /reanudar
  *
  * La URL base es configurable desde la pantalla de ingreso (se guarda en el
  * celular); por defecto apunta a la API desplegada. Ojo: el plan gratis de
@@ -74,6 +93,62 @@ object ApiCliente {
         val tipo: String,
         val creadaEn: String,
         val leida: Boolean,
+    )
+
+    /** Punto del mapa (ruta planificada, trayecto o casa). */
+    data class PuntoMapa(val lat: Double, val lng: Double)
+
+    /**
+     * Turno listo para pintar en el mapa en vivo: datos del turno cruzados
+     * con su ruta, zona, vehículo y conductor. [lat]/[lng]/[velocidadKmh]/
+     * [ultimaSenal] salen de la última posición GPS y van en null si el
+     * camión aún no comparte ubicación (p. ej. turno programado).
+     * [rutaPlanificada] es el trazado de la ruta (o la línea entre paradas
+     * si la ruta no tiene trazado) y [trayecto] lo ya recorrido según GPS.
+     */
+    data class TurnoEnVivo(
+        val turnoId: String,
+        /** activo | pausado | programado */
+        val estado: String,
+        val rutaNombre: String,
+        val zonaNombre: String,
+        val franja: String,
+        val vehiculoCodigo: String,
+        val conductorNombre: String,
+        val lat: Double?,
+        val lng: Double?,
+        val velocidadKmh: Double?,
+        /** ISO de la última posición recibida, o null si aún no hay señal. */
+        val ultimaSenal: String?,
+        val rutaPlanificada: List<PuntoMapa>,
+        val trayecto: List<PuntoMapa>,
+        val paradas: List<ParadaAsignacion>,
+    )
+
+    /** Llegada estimada del camión a la casa del vecino (ETA = tiempo estimado de llegada). */
+    data class EstimacionVecino(
+        val minutos: Double,
+        val distanciaKm: Double,
+        /** Motor que estimó en el servidor (p. ej. el modelo de IA o el respaldo). */
+        val motor: String,
+        val mensaje: String,
+    )
+
+    /** Aviso de cercanía ya creado para el vecino. */
+    data class AvisoVecino(
+        val id: String,
+        val mensaje: String,
+        val etaMinutos: Double?,
+        val creadoEn: String,
+        val leido: Boolean,
+    )
+
+    /** Casa registrada del vecino, para centrar el mapa y estimar la llegada. */
+    data class CasaVecino(
+        val lat: Double,
+        val lng: Double,
+        val direccion: String,
+        val zonaId: String,
     )
 
     /** Error ya traducido a un mensaje que el conductor puede entender. */
@@ -170,6 +245,253 @@ object ApiCliente {
         }
     }
 
+    /**
+     * Casa del vecino según GET /auth/yo; null si la cuenta no tiene casa
+     * registrada (conductor/admin) o si le faltan las coordenadas.
+     */
+    suspend fun miCasa(): CasaVecino? {
+        val texto = peticion("GET", "/auth/yo", null, conToken = true)
+        val raiz = JSONObject(texto)
+        // El servidor devuelve el usuario directo; se tolera envuelto en {usuario:{...}}.
+        val usuario = raiz.optJSONObject("usuario") ?: raiz
+        val casa = usuario.optJSONObject("casa") ?: return null
+        val punto = puntoDesde(casa) ?: return null
+        return CasaVecino(
+            lat = punto.lat,
+            lng = punto.lng,
+            direccion = textoDe(casa, "direccion"),
+            zonaId = textoDe(casa, "zonaId"),
+        )
+    }
+
+    /**
+     * Turnos para el mapa en vivo: los activos y pausados (ya salieron, sea
+     * cual sea su fecha de servicio) más los programados de hoy en hora de
+     * Lima. Compone GET /turnos con rutas, zonas, vehículos y conductores, y
+     * pide las posiciones de cada turno activo o pausado para el trayecto y
+     * la última señal. Tolerante: si una lista de apoyo o las posiciones de
+     * un turno fallan, ese turno igual se devuelve con los datos que haya
+     * (nombres de respaldo y sin posición) en vez de tumbar todo el mapa.
+     */
+    suspend fun turnosEnVivo(): List<TurnoEnVivo> = coroutineScope {
+        val turnosDef = async {
+            objetosDesde(peticion("GET", "/turnos", null, conToken = true), "turnos")
+        }
+        val rutasDef = async { objetosOpcional("/rutas", "rutas") }
+        val zonasDef = async { objetosOpcional("/zonas", "zonas") }
+        val vehiculosDef = async { objetosOpcional("/flota/vehiculos", "vehiculos") }
+        val conductoresDef = async { objetosOpcional("/flota/conductores", "conductores") }
+
+        val hoy = hoyLima()
+        val candidatos = turnosDef.await().filter { turno ->
+            when (textoDe(turno, "estado").lowercase()) {
+                "activo", "pausado" -> true
+                // Sin fecha de servicio se incluye igual: mejor mostrarlo
+                // que esconder un camión por un campo faltante.
+                "programado" -> textoDe(turno, "fechaServicio").let { it.isBlank() || it == hoy }
+                else -> false
+            }
+        }
+        val rutasPorId = rutasDef.await()
+            .filter { textoDe(it, "id").isNotBlank() }.associateBy { textoDe(it, "id") }
+        val zonasPorId = zonasDef.await()
+            .filter { textoDe(it, "id").isNotBlank() }.associateBy { textoDe(it, "id") }
+        val vehiculosPorId = vehiculosDef.await()
+            .filter { textoDe(it, "id").isNotBlank() }.associateBy { textoDe(it, "id") }
+        val conductoresPorId = conductoresDef.await()
+            .filter { textoDe(it, "id").isNotBlank() }.associateBy { textoDe(it, "id") }
+
+        // Posiciones en paralelo, solo de turnos que ya salieron.
+        val posicionesPorTurno = candidatos
+            .filter { textoDe(it, "estado").lowercase() in setOf("activo", "pausado") }
+            .mapNotNull { turno -> textoDe(turno, "id", "turnoId").takeIf { it.isNotBlank() } }
+            .distinct()
+            .map { turnoId ->
+                async {
+                    turnoId to objetosOpcional(
+                        "/turnos/${segmento(turnoId)}/posiciones", "posiciones",
+                    )
+                }
+            }
+            .awaitAll()
+            .toMap()
+
+        candidatos.map { turno ->
+            val turnoId = textoDe(turno, "id", "turnoId")
+            val ruta = rutasPorId[textoDe(turno, "rutaId")]
+            val zona = zonasPorId[
+                textoDe(turno, "zonaId").ifBlank { textoDe(ruta, "zonaId") }
+            ]
+            val vehiculo = vehiculosPorId[textoDe(turno, "vehiculoId")]
+            val conductor = conductoresPorId[textoDe(turno, "conductorId")]
+
+            val paradas = paradasDesde(
+                ruta?.optJSONArray("paradas") ?: turno.optJSONArray("paradas"),
+            )
+            val trazado = puntosDesde(ruta?.optJSONArray("trazado"))
+            val rutaPlanificada = if (trazado.size >= 2) {
+                trazado
+            } else {
+                paradas.mapNotNull { parada ->
+                    val lat = parada.lat
+                    val lng = parada.lng
+                    if (lat != null && lng != null) PuntoMapa(lat, lng) else null
+                }
+            }
+
+            val posiciones = (posicionesPorTurno[turnoId] ?: emptyList())
+                .sortedBy { textoDe(it, "registradaEn", "recibidaEn") }
+            val ultima = posiciones.lastOrNull { puntoDesde(it) != null }
+            val ultimaEmbebida = turno.optJSONObject("ultimaPosicion")
+            val ultimoPunto = ultima?.let { puntoDesde(it) }
+                ?: ultimaEmbebida?.let { puntoDesde(it) }
+                ?: puntoDesde(turno)
+
+            TurnoEnVivo(
+                turnoId = turnoId,
+                estado = textoDe(turno, "estado").lowercase(),
+                rutaNombre = textoDe(turno, "rutaNombre")
+                    .ifBlank { textoDe(ruta, "nombre") }
+                    .ifBlank { "Ruta sin nombre" },
+                zonaNombre = textoDe(turno, "zonaNombre").ifBlank { textoDe(zona, "nombre") },
+                franja = textoDe(turno, "franja")
+                    .ifBlank { textoDe(ruta, "franja") }
+                    .ifBlank { textoDe(zona, "franja") },
+                vehiculoCodigo = textoDe(turno, "vehiculoCodigo")
+                    .ifBlank { textoDe(vehiculo, "codigo") },
+                conductorNombre = textoDe(turno, "conductorNombre")
+                    .ifBlank { textoDe(conductor, "nombre") }
+                    .ifBlank { textoDe(vehiculo, "conductorNombre") },
+                lat = ultimoPunto?.lat,
+                lng = ultimoPunto?.lng,
+                velocidadKmh = ultima?.let { numeroONulo(it, "velocidadKmh") }
+                    ?: ultimaEmbebida?.let { numeroONulo(it, "velocidadKmh") }
+                    ?: numeroONulo(turno, "velocidadKmh"),
+                ultimaSenal = textoDe(ultima, "registradaEn", "recibidaEn")
+                    .ifBlank { textoDe(ultimaEmbebida, "registradaEn", "recibidaEn") }
+                    .ifBlank { textoDe(turno, "ultimaSenal", "ultimaPosicionEn") }
+                    .takeIf { it.isNotBlank() },
+                rutaPlanificada = rutaPlanificada,
+                trayecto = posiciones.mapNotNull { puntoDesde(it) },
+                paradas = paradas,
+            )
+        }.sortedWith(
+            compareBy<TurnoEnVivo>(
+                {
+                    when (it.estado) {
+                        "activo" -> 0
+                        "pausado" -> 1
+                        else -> 2
+                    }
+                },
+                { it.franja },
+                { it.rutaNombre },
+            ),
+        )
+    }
+
+    /** Llegada estimada a la casa del vecino que inició sesión, para ese turno. */
+    suspend fun estimarLlegada(turnoId: String): EstimacionVecino {
+        val cuerpo = JSONObject().put("turnoId", turnoId)
+        val texto = peticion("POST", "/eta/estimar", cuerpo, conToken = true)
+        val raiz = JSONObject(texto)
+        return estimacionDesde(raiz.optJSONObject("estimacion") ?: raiz)
+    }
+
+    /**
+     * Pide al servidor que evalúe si ya toca avisar al vecino (camión cerca).
+     * Devuelve si se creó el aviso y la estimación usada (null si el servidor
+     * no la incluyó).
+     */
+    suspend fun evaluarAviso(turnoId: String): Pair<Boolean, EstimacionVecino?> {
+        val cuerpo = JSONObject().put("turnoId", turnoId)
+        val texto = peticion("POST", "/avisos/evaluar", cuerpo, conToken = true)
+        val raiz = JSONObject(texto)
+        val avisoCreado = raiz.optBoolean(
+            "avisoCreado",
+            raiz.has("aviso") && !raiz.isNull("aviso"),
+        )
+        val estimacion = raiz.optJSONObject("estimacion")?.let { estimacionDesde(it) }
+        return avisoCreado to estimacion
+    }
+
+    /** Avisos de cercanía del vecino, del más reciente al más antiguo. */
+    suspend fun misAvisos(vecinoId: String): List<AvisoVecino> {
+        val texto = peticion(
+            "GET", "/avisos/vecino/${segmento(vecinoId)}", null, conToken = true,
+        )
+        return objetosDesde(texto, "avisos").map { aviso ->
+            AvisoVecino(
+                id = textoDe(aviso, "id"),
+                mensaje = textoDe(aviso, "mensaje"),
+                etaMinutos = numeroONulo(aviso, "etaMinutos"),
+                creadoEn = textoDe(aviso, "creadoEn", "creadaEn"),
+                leido = aviso.optBoolean("leido", false),
+            )
+        }.sortedByDescending { it.creadoEn }
+    }
+
+    /**
+     * Envía la posición GPS del celular del conductor. Tiempos de espera
+     * cortos (conexión 10 s, lectura 20 s) para no bloquear el envío
+     * periódico si la señal está mala: si falla, la siguiente posición sale
+     * en el próximo ciclo. La velocidad se recorta al rango que acepta el
+     * servidor (0 a 200 km/h).
+     */
+    suspend fun enviarPosicion(
+        turnoId: String,
+        lat: Double,
+        lng: Double,
+        velocidadKmh: Double,
+        rumbo: Double?,
+        precisionM: Double?,
+    ) {
+        if (!lat.isFinite() || !lng.isFinite() || !velocidadKmh.isFinite()) {
+            throw ErrorApi("La ubicación del celular aún no es válida. Espera la señal GPS.")
+        }
+        val cuerpo = JSONObject()
+            .put("lat", lat.coerceIn(-90.0, 90.0))
+            .put("lng", lng.coerceIn(-180.0, 180.0))
+            .put("velocidadKmh", velocidadKmh.coerceIn(0.0, 200.0))
+            .put("fuente", "telefono")
+            .put("registradaEn", ahoraIsoUtc())
+        if (rumbo != null && rumbo.isFinite()) cuerpo.put("rumbo", rumbo)
+        if (precisionM != null && precisionM.isFinite()) {
+            cuerpo.put("precisionM", precisionM.coerceAtLeast(0.0))
+        }
+        peticion(
+            "POST",
+            "/turnos/${segmento(turnoId)}/posiciones",
+            cuerpo, conToken = true,
+            timeoutConexionMs = 10_000,
+            timeoutLecturaMs = 20_000,
+        )
+    }
+
+    suspend fun cerrarTurno(turnoId: String) {
+        peticion(
+            "POST",
+            "/turnos/${segmento(turnoId)}/cerrar",
+            JSONObject(), conToken = true,
+        )
+    }
+
+    suspend fun pausarTurno(turnoId: String) {
+        peticion(
+            "POST",
+            "/turnos/${segmento(turnoId)}/pausar",
+            JSONObject(), conToken = true,
+        )
+    }
+
+    suspend fun reanudarTurno(turnoId: String) {
+        peticion(
+            "POST",
+            "/turnos/${segmento(turnoId)}/reanudar",
+            JSONObject(), conToken = true,
+        )
+    }
+
     fun cerrarSesion() {
         token = null
     }
@@ -185,6 +507,100 @@ object ApiCliente {
             ?: JSONArray()
     }
 
+    /** Como [arregloDesde] pero ya convertido a lista de objetos. */
+    private fun objetosDesde(respuesta: String, clave: String): List<JSONObject> {
+        val arreglo = arregloDesde(respuesta, clave)
+        return (0 until arreglo.length()).mapNotNull { arreglo.optJSONObject(it) }
+    }
+
+    /**
+     * Lista de apoyo para el mapa: si ese endpoint falla, devuelve lista
+     * vacía y el turno se pinta con datos de respaldo. La cancelación de la
+     * corrutina sí se propaga (no se traga).
+     */
+    private suspend fun objetosOpcional(ruta: String, clave: String): List<JSONObject> =
+        try {
+            objetosDesde(peticion("GET", ruta, null, conToken = true), clave)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            emptyList()
+        }
+
+    /** Primer texto no vacío entre las claves dadas; "" si ninguna viene. */
+    private fun textoDe(json: JSONObject?, vararg claves: String): String {
+        if (json == null) return ""
+        for (clave in claves) {
+            val valor = json.optString(clave).trim()
+            if (valor.isNotBlank() && valor != "null") return valor
+        }
+        return ""
+    }
+
+    /** Número de la clave, o null si falta, viene nulo o no es un número válido. */
+    private fun numeroONulo(json: JSONObject, clave: String): Double? {
+        if (!json.has(clave) || json.isNull(clave)) return null
+        return json.optDouble(clave, Double.NaN).takeIf { it.isFinite() }
+    }
+
+    /** Punto desde un objeto {lat,lng}; null si faltan o salen del mapa. */
+    private fun puntoDesde(json: JSONObject): PuntoMapa? {
+        val lat = numeroONulo(json, "lat") ?: return null
+        val lng = numeroONulo(json, "lng") ?: return null
+        if (lat !in -90.0..90.0 || lng !in -180.0..180.0) return null
+        return PuntoMapa(lat, lng)
+    }
+
+    private fun puntosDesde(arreglo: JSONArray?): List<PuntoMapa> {
+        if (arreglo == null) return emptyList()
+        return (0 until arreglo.length()).mapNotNull { i ->
+            arreglo.optJSONObject(i)?.let { puntoDesde(it) }
+        }
+    }
+
+    private fun paradasDesde(arreglo: JSONArray?): List<ParadaAsignacion> {
+        if (arreglo == null) return emptyList()
+        return (0 until arreglo.length()).map { i ->
+            val parada = arreglo.optJSONObject(i) ?: JSONObject()
+            ParadaAsignacion(
+                orden = parada.optInt("orden", i + 1),
+                nombre = textoDe(parada, "nombre").ifBlank { "Parada ${i + 1}" },
+                lat = numeroONulo(parada, "lat"),
+                lng = numeroONulo(parada, "lng"),
+            )
+        }.sortedBy { it.orden }
+    }
+
+    private fun estimacionDesde(json: JSONObject): EstimacionVecino {
+        val minutos = numeroONulo(json, "minutos")
+            ?: numeroONulo(json, "etaMinutos")
+            ?: 0.0
+        val minutosTexto = if (minutos == minutos.toInt().toDouble()) {
+            minutos.toInt().toString()
+        } else {
+            String.format(Locale.US, "%.1f", minutos)
+        }
+        return EstimacionVecino(
+            minutos = minutos,
+            distanciaKm = numeroONulo(json, "distanciaKm") ?: 0.0,
+            motor = textoDe(json, "motor"),
+            mensaje = textoDe(json, "mensaje")
+                .ifBlank { "Llegada estimada: $minutosTexto minutos." },
+        )
+    }
+
+    /** Hoy en hora de Lima (la operación diaria se cuenta ahí, igual que el servidor). */
+    private fun hoyLima(): String =
+        SimpleDateFormat("yyyy-MM-dd", Locale.US)
+            .apply { timeZone = TimeZone.getTimeZone("America/Lima") }
+            .format(Date())
+
+    /** Ahora en ISO UTC, como espera registradaEn del servidor. */
+    private fun ahoraIsoUtc(): String =
+        SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
+            .apply { timeZone = TimeZone.getTimeZone("UTC") }
+            .format(Date())
+
     private fun segmento(valor: String): String =
         URLEncoder.encode(valor, "UTF-8").replace("+", "%20")
 
@@ -193,6 +609,10 @@ object ApiCliente {
         ruta: String,
         cuerpo: JSONObject?,
         conToken: Boolean,
+        // Por defecto, largos: Render gratis duerme y despertar toma ~1 minuto.
+        // El GPS pasa tiempos cortos para no bloquear su envío periódico.
+        timeoutConexionMs: Int = 20_000,
+        timeoutLecturaMs: Int = 60_000,
     ): String = withContext(Dispatchers.IO) {
         val base = urlBase.trim().trimEnd('/')
         if (base.isBlank()) {
@@ -212,9 +632,8 @@ object ApiCliente {
             if (conToken) {
                 conexion.setRequestProperty("Authorization", "Bearer $token")
             }
-            // Render gratis duerme: despertar puede tomar cerca de un minuto.
-            conexion.connectTimeout = 20_000
-            conexion.readTimeout = 60_000
+            conexion.connectTimeout = timeoutConexionMs
+            conexion.readTimeout = timeoutLecturaMs
             if (cuerpo != null) {
                 conexion.doOutput = true
                 conexion.setRequestProperty("Content-Type", "application/json")
@@ -266,7 +685,7 @@ object ApiCliente {
             codigo == 401 && delServidor.isNotBlank() -> delServidor
             codigo == 401 -> "Correo o clave incorrectos, o tu sesión venció. Ingresa de nuevo."
             codigo == 403 ->
-                "Esta cuenta no tiene permiso de conductor para ver asignaciones."
+                "Esta cuenta no tiene permiso para esta acción."
             codigo == 404 ->
                 "El servidor aún no tiene esta función (404). Puede estar " +
                     "desplegándose; reintenta en unos minutos."
