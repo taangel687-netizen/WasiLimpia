@@ -24,6 +24,19 @@ export class CrearUsuarioDto {
   @IsString() clave!: string;
   @IsEnum(['admin', 'planificacion', 'conductor', 'vecino']) rol!: 'admin' | 'planificacion' | 'conductor' | 'vecino';
 }
+/** Consulta de zona por coordenadas; radioM opcional pisa el de configuración. */
+export class ResolverZonaDto {
+  @IsNumber() @Min(-90) @Max(90) lat!: number;
+  @IsNumber() @Min(-180) @Max(180) lng!: number;
+  @IsOptional() @IsNumber() @Min(10) @Max(20000) radioM?: number;
+}
+/** Casa del vecino; sin zonaId se resuelve por coordenadas (400 si queda fuera de cobertura). */
+export class GuardarCasaDto {
+  @IsNumber() @Min(-90) @Max(90) lat!: number;
+  @IsNumber() @Min(-180) @Max(180) lng!: number;
+  @IsOptional() @IsString() @MaxLength(200) direccion?: string;
+  @IsOptional() @IsString() zonaId?: string;
+}
 export class CrearZonaDto {
   @IsString() organizacionId!: string;
   @IsString() nombre!: string;
