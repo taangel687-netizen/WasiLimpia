@@ -1,10 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Internet: servicio ETA y backend. Ubicación: solo conductor en turno. -->
+    <!-- Internet y estado de red: tiles de OpenStreetMap (osmdroid), servicio
+         ETA y backend. Ubicación: solo conductor en turno. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <!-- Servicio en primer plano que comparte la ubicación del conductor
+         durante su turno (Android 14+ exige el permiso por tipo). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
@@ -19,5 +25,12 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Ubicación en vivo del conductor en turno. La clase vive en
+             pe.wasilimpia.ubicacion; aquí solo se declara. -->
+        <service
+            android:name="pe.wasilimpia.ubicacion.ServicioUbicacion"
+            android:exported="false"
+            android:foregroundServiceType="location" />
     </application>
 </manifest>
