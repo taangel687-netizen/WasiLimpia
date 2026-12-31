@@ -45,4 +45,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     implementation("androidx.room:room-runtime:2.6.1")
     implementation("androidx.work:work-runtime-ktx:2.9.1")
+    // Mapa real con OpenStreetMap (gratis, sin clave de API). Los tiles
+    // MAPNIK se descargan por internet; ver ui/MapaReal.kt.
+    implementation("org.osmdroid:osmdroid-android:6.1.18")
 }
