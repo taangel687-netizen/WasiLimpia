@@ -42,6 +42,18 @@ import java.util.TimeZone
  *  - POST /turnos/:id/posiciones {lat,lng,velocidadKmh,rumbo?,precisionM?,
  *         fuente:"telefono",registradaEn} (GPS del celular, tiempos cortos)
  *  - POST /turnos/:id/cerrar | /pausar | /reanudar
+ *  - GET  /configuracion -> franjas/umbrales (solo admin/planificación;
+ *         conductor y vecino reciben 403, ver [configuracion])
+ *
+ * Contrato usado (zona/casa del vecino, ver ZonaVecino.kt):
+ *  - GET  /zonas -> [{id,nombre,slug,franja}] (para elegir zona manual)
+ *  - POST /zonas/resolver {lat,lng,radioM?} -> ResolucionZona: zona cuya
+ *         ruta publicada queda más cerca dentro del radio de cobertura
+ *         (configuración del servidor, defecto 1000 m); fuera de cobertura
+ *         zona=null y zonasDisponibles ordenadas por distancia
+ *  - PUT  /auth/yo/casa {lat,lng,direccion?,zonaId?} (rol vecino) guarda la
+ *         casa; sin zonaId resuelve por coordenadas y da 400 si el punto
+ *         queda fuera de cobertura (ahí se reintenta con zonaId manual)
  *
  * La URL base es configurable desde la pantalla de ingreso (se guarda en el
  * celular); por defecto apunta a la API desplegada. Ojo: el plan gratis de
@@ -246,6 +258,18 @@ object ApiCliente {
     }
 
     /**
+     * Configuración de la organización (franjas y umbrales) según
+     * GET /configuracion. Ojo: el servidor solo la entrega a admin y
+     * planificación; con sesión de conductor o vecino responde 403
+     * (ErrorApi con codigoHttp 403) y la pantalla debe seguir con la
+     * etiqueta de franja de cada asignación, sin tumbarse.
+     */
+    suspend fun configuracion(): ConfiguracionOrganizacion {
+        val texto = peticion("GET", "/configuracion", null, conToken = true)
+        return configuracionDesde(JSONObject(texto))
+    }
+
+    /**
      * Casa del vecino según GET /auth/yo; null si la cuenta no tiene casa
      * registrada (conductor/admin) o si le faltan las coordenadas.
      */
@@ -261,6 +285,111 @@ object ApiCliente {
             lng = punto.lng,
             direccion = textoDe(casa, "direccion"),
             zonaId = textoDe(casa, "zonaId"),
+        )
+    }
+
+    /** Zonas de servicio (GET /zonas), para que el vecino elija la suya a mano. */
+    suspend fun zonas(): List<ZonaDisponible> {
+        val texto = peticion("GET", "/zonas", null, conToken = true)
+        return objetosDesde(texto, "zonas").mapNotNull { zonaDesde(it) }
+    }
+
+    /**
+     * Zona que atiende un punto según el servidor (POST /zonas/resolver).
+     * Sin [radioM] manda el radio de cobertura de la configuración del
+     * servidor (defecto 1000 m). Fuera de cobertura no es error: vuelve
+     * dentroCobertura=false, zona=null y la lista para elegir manual.
+     * Si el servidor desplegado aún no tiene el endpoint, responde 404
+     * (ErrorApi con codigoHttp 404) y la pantalla puede resolver en el
+     * celular con [ZonaVecino.resolver] y las zonas/rutas descargadas.
+     */
+    suspend fun resolverZona(lat: Double, lng: Double, radioM: Double? = null): ResolucionZona {
+        if (!lat.isFinite() || !lng.isFinite()) {
+            throw ErrorApi("La ubicación del celular aún no es válida. Espera la señal GPS.")
+        }
+        val cuerpo = JSONObject()
+            .put("lat", lat.coerceIn(-90.0, 90.0))
+            .put("lng", lng.coerceIn(-180.0, 180.0))
+        if (radioM != null && radioM.isFinite()) cuerpo.put("radioM", radioM)
+        val texto = peticion("POST", "/zonas/resolver", cuerpo, conToken = true)
+        return resolucionZonaDesde(JSONObject(texto))
+    }
+
+    /**
+     * Guarda la casa del vecino (PUT /auth/yo/casa, rol vecino) y devuelve
+     * la casa ya guardada. Con [zonaId] es elección manual; sin zonaId el
+     * servidor resuelve por coordenadas y responde 400 si el punto queda
+     * fuera de cobertura (ErrorApi con ese mensaje: toca elegir zona de
+     * [resolverZona]/[zonas] y reintentar con zonaId). Sin [direccion] se
+     * conserva la anterior si había.
+     */
+    suspend fun guardarCasa(
+        lat: Double,
+        lng: Double,
+        direccion: String? = null,
+        zonaId: String? = null,
+    ): CasaVecino {
+        if (!lat.isFinite() || !lng.isFinite()) {
+            throw ErrorApi("La ubicación del celular aún no es válida. Espera la señal GPS.")
+        }
+        val cuerpo = JSONObject()
+            .put("lat", lat.coerceIn(-90.0, 90.0))
+            .put("lng", lng.coerceIn(-180.0, 180.0))
+        if (!direccion.isNullOrBlank()) cuerpo.put("direccion", direccion.trim())
+        if (!zonaId.isNullOrBlank()) cuerpo.put("zonaId", zonaId)
+        val texto = peticion("PUT", "/auth/yo/casa", cuerpo, conToken = true)
+        val raiz = JSONObject(texto)
+        val casa = raiz.optJSONObject("casa") ?: raiz
+        val punto = puntoDesde(casa)
+            ?: throw ErrorApi("El servidor no devolvió la casa guardada. Inténtalo de nuevo.")
+        return CasaVecino(
+            lat = punto.lat,
+            lng = punto.lng,
+            direccion = textoDe(casa, "direccion"),
+            zonaId = textoDe(casa, "zonaId"),
+        )
+    }
+
+    /**
+     * Parseo de POST /zonas/resolver al modelo puro de ZonaVecino.kt.
+     * Tolerante: zona/parada nulas o ausentes quedan en null y una zona de
+     * la lista sin id se descarta. Internal para probarlo en JVM sin red.
+     */
+    internal fun resolucionZonaDesde(raiz: JSONObject): ResolucionZona {
+        val json = raiz.optJSONObject("resolucion") ?: raiz
+        val disponiblesJson = json.optJSONArray("zonasDisponibles") ?: JSONArray()
+        val paradaJson = json.optJSONObject("paradaMasCercana")
+        return ResolucionZona(
+            dentroCobertura = json.optBoolean("dentroCobertura", false),
+            radioM = numeroONulo(json, "radioM") ?: ZonaVecino.RADIO_POR_DEFECTO_M,
+            zona = json.optJSONObject("zona")?.let { zonaDesde(it) },
+            rutaId = textoDe(json, "rutaId").takeIf { it.isNotBlank() },
+            rutaNombre = textoDe(json, "rutaNombre").takeIf { it.isNotBlank() },
+            distanciaM = numeroONulo(json, "distanciaM")?.toInt(),
+            paradaMasCercana = paradaJson?.let { parada ->
+                ParadaCercana(
+                    id = textoDe(parada, "id"),
+                    nombre = textoDe(parada, "nombre"),
+                    distanciaM = numeroONulo(parada, "distanciaM")?.toInt() ?: 0,
+                )
+            },
+            zonasDisponibles = (0 until disponiblesJson.length()).mapNotNull { i ->
+                val z = disponiblesJson.optJSONObject(i) ?: return@mapNotNull null
+                val zona = zonaDesde(z) ?: return@mapNotNull null
+                ZonaConDistancia(zona, numeroONulo(z, "distanciaM")?.toInt())
+            },
+        )
+    }
+
+    /** Zona desde un objeto {id,nombre,slug,franja}; null si le falta el id. */
+    private fun zonaDesde(json: JSONObject): ZonaDisponible? {
+        val id = textoDe(json, "id")
+        if (id.isBlank()) return null
+        return ZonaDisponible(
+            id = id,
+            nombre = textoDe(json, "nombre").ifBlank { "Zona sin nombre" },
+            slug = textoDe(json, "slug"),
+            franja = textoDe(json, "franja"),
         )
     }
 
@@ -494,6 +623,50 @@ object ApiCliente {
 
     fun cerrarSesion() {
         token = null
+    }
+
+    /**
+     * Parseo de GET /configuracion al modelo puro de Tareas.kt. Tolerante:
+     * campo ausente o nulo cae en el valor por defecto del servidor, y una
+     * franja sin horas se descarta en vez de tumbar toda la configuración.
+     * Internal para poder probarlo en JVM sin red.
+     */
+    internal fun configuracionDesde(raiz: JSONObject): ConfiguracionOrganizacion {
+        val json = raiz.optJSONObject("configuracion") ?: raiz
+        val franjasJson = json.optJSONArray("franjas") ?: JSONArray()
+        val franjas = (0 until franjasJson.length()).mapNotNull { i ->
+            val f = franjasJson.optJSONObject(i) ?: return@mapNotNull null
+            val inicio = textoDe(f, "horaInicio")
+            val fin = textoDe(f, "horaFin")
+            if (inicio.isBlank() || fin.isBlank()) return@mapNotNull null
+            FranjaHoraria(
+                id = textoDe(f, "id"),
+                nombre = textoDe(f, "nombre"),
+                horaInicio = inicio,
+                horaFin = fin,
+                activa = f.optBoolean("activa", true),
+                etiqueta = textoDe(f, "etiqueta").ifBlank {
+                    "${inicio.removePrefix("0")}-${fin.removePrefix("0")}"
+                },
+            )
+        }
+        val diasJson = json.optJSONArray("diasServicio") ?: JSONArray()
+        return ConfiguracionOrganizacion(
+            organizacionId = textoDe(json, "organizacionId"),
+            nombreOrganizacion = textoDe(json, "nombreOrganizacion"),
+            zonaHoraria = textoDe(json, "zonaHoraria").ifBlank { "America/Lima" },
+            diasServicio = (0 until diasJson.length())
+                .map { diasJson.optInt(it) }.filter { it in 1..7 },
+            franjas = franjas,
+            avisoCercaniaMinutos = numeroONulo(json, "avisoCercaniaMinutos") ?: 5.0,
+            avisoCercaniaRadioM = numeroONulo(json, "avisoCercaniaRadioM") ?: 500.0,
+            tiempoQuietoAlertaMin = numeroONulo(json, "tiempoQuietoAlertaMin") ?: 15.0,
+            desvioRutaAlertaM = numeroONulo(json, "desvioRutaAlertaM") ?: 150.0,
+            sinSenalAlertaMin = numeroONulo(json, "sinSenalAlertaMin") ?: 10.0,
+            velocidadMaximaKmh = numeroONulo(json, "velocidadMaximaKmh") ?: 60.0,
+            recordatorioConductorMin = numeroONulo(json, "recordatorioConductorMin") ?: 60.0,
+            actualizadaEn = textoDe(json, "actualizadaEn"),
+        )
     }
 
     /** Acepta un arreglo directo o envuelto: {asignaciones: [...]} / {items: [...]}. */
